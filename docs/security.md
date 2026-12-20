@@ -116,13 +116,14 @@ The widget script is not on any page yet. When it is, the CSP gains
   GitHub; locally it is Cloudflare's test secret in the gitignored `worker/.dev.vars`.
 - The Cloudflare API token is a secret of the `preview` and `production` GitHub environments, not of
   the repository, so only the deploy jobs can read it, and a production deploy waits for the
-  repository owner's approval. Its permissions are in `docs/operations.md`. Cloudflare scopes token
-  permissions to an account (Workers permissions can also be narrowed to named, existing Workers), so
-  a token in an account that also holds other projects can reach their Pages projects and D1
-  databases. Only an account holding nothing but gameSeater confines it fully.
+  repository owner's approval. Its permissions are in `docs/operations.md`. gameSeater shares its
+  Cloudflare account with other projects, and Cloudflare scopes D1 and Pages permissions to a whole
+  account, so the token can also reach those projects' databases and Pages projects (see Accepted
+  risks).
 
 ## Accepted risks
 
 | Risk | Why it is accepted | Revisit when |
 | --- | --- | --- |
 | Dependabot alerts for `minimatch` (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) and `glob` (GHSA-c6wh-w8c3-cv3g), all medium | Development-only: they arrive through `vite-plugin-pwa`'s `workbox-build` (`glob` 11, and `filelist` via `ejs` and `jake`), which runs at build time over the repository's own files and never ships to users. Dependabot cannot update them because those packages pin conflicting ranges. The alerts are dismissed as tolerable risk. | `vite-plugin-pwa` or `workbox-build` moves to fixed versions, or either package reaches code that runs in the app or the Worker |
+| The deploy token (`gameSeater-deploy`) can edit every D1 database, Pages project and Worker in the shared Cloudflare account, not only gameSeater's | The account is shared by the repository owner's decision. Cloudflare cannot narrow D1 or Pages permissions below the account, and the token has no other permissions (no zone, DNS, user or account settings). It lives only in the `preview` and `production` GitHub environments, so only deploy jobs read it, and production deploys wait for the owner's approval. It expires on 2027-12-20. | gameSeater moves to an account of its own, or Cloudflare offers per-database or per-project token scopes |
