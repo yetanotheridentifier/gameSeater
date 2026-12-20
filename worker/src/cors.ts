@@ -25,6 +25,6 @@ export function isAllowedOrigin(origin: string, allowed: readonly string[]): boo
 export const apiCors = cors({
   origin: (origin, c) => (isAllowedOrigin(origin, (c.env as Env).ALLOWED_ORIGINS) ? origin : null),
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH'],
-  allowHeaders: ['Content-Type', 'X-Player-Id', 'X-Player-Secret'],
+  allowHeaders: ['Content-Type', 'X-Player-Id', 'X-Player-Secret', 'X-Turnstile-Token'],
   maxAge: 600,
 })

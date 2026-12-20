@@ -24,7 +24,8 @@ The Content-Security-Policy:
 | Directive | Sources | Note |
 | --- | --- | --- |
 | `default-src` | `'none'` | Anything not named below is refused |
-| `script-src` | `'self' 'wasm-unsafe-eval'` | No inline script, `eval` or third-party script. The service worker is registered from the external `registerSW.js`, and the build emits no inline script. `'wasm-unsafe-eval'`: see below |
+| `script-src` | `'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com` | No inline script or `eval`. The service worker is registered from the external `registerSW.js`, and the build emits no inline script. `'wasm-unsafe-eval'` and Turnstile: see below |
+| `frame-src` | `https://challenges.cloudflare.com` | Turnstile's challenge frame, and no other frame |
 | `style-src` | `'self'` | The build emits one stylesheet and no inline `<style>` or `style=""`. React's `style` prop sets styles through the DOM, which the CSP allows |
 | `img-src`, `font-src`, `manifest-src`, `worker-src` | `'self'` | Icons, the web manifest, the service worker (and later the optimiser's Web Worker) |
 | `connect-src` | `'self'`, `https://gameseater-api.dmgctrl.workers.dev`, `https://gameseater-api-preview.dmgctrl.workers.dev` | The service worker's precache, and the two API Workers. One `_headers` serves production and previews alike, so both Worker origins are listed; the production build calls only the production Worker and previews only the preview one (`scripts/build.test.ts`), and each Worker's CORS refuses the other's sites |
@@ -46,9 +47,21 @@ The optimiser dev page (`/dev`, docs/operations.md) is built into pull request p
 production, and validates what is pasted into it with the core input schema (length, count and
 character caps) before solving. It renders text through React only.
 
-One known addition to come, a deliberate widening with its own review: Turnstile's
-`https://challenges.cloudflare.com` in `script-src` and `frame-src`, the one third-party script the
-spec allows.
+**Turnstile's `https://challenges.cloudflare.com`** in `script-src` and `frame-src` is the one
+third-party script the spec allows, and a deliberate widening. What it admits: scripts and frames
+from that one origin, which Cloudflare serves and which already sits in front of the app and the API,
+so trusting it adds no new party. What it does not admit: inline script, `eval`, any other origin, or
+styles, images and connections from Cloudflare (no `style-src`, `img-src` or `connect-src` entry is
+needed: the widget draws inside its frame, and `connect-src` would only be needed for pre-clearance,
+which the widget does not use). The script is added by `app/src/turnstile.ts` only when a screen with
+the widget (Welcome) mounts, never on other pages. A script from that origin runs with the page's
+privileges, including reading the device secret from localStorage; that is the cost Cloudflare's
+documented CSP (https://developers.cloudflare.com/turnstile/reference/content-security-policy/)
+carries for any site using the widget, accepted because the spec names Turnstile as the control for
+scripted sign-ups. Cloudflare's nonce and `strict-dynamic` alternative needs a nonce per response,
+which static Pages hosting cannot set. `e2e/onboarding.spec.ts` loads the real widget (with the
+always-passes test site key) under the production headers, and the automatic CSP guard fails it on
+any violation.
 
 Pages also adds `Access-Control-Allow-Origin: *` to static assets. It is left in place: everything
 served is public, no response carries credentials, and `Cross-Origin-Resource-Policy` still stops
@@ -71,7 +84,7 @@ so the browser withholds it from the page.
 | Local | `http://localhost:5173`, `http://localhost:4173` |
 
 Preflights allow the methods `GET`, `POST`, `PUT`, `PATCH` and the request headers `Content-Type`,
-`X-Player-Id` and `X-Player-Secret`, cached for 10 minutes; requested headers outside that list are
+`X-Player-Id`, `X-Player-Secret` and `X-Turnstile-Token`, cached for 10 minutes; requested headers outside that list are
 never echoed back. `Access-Control-Allow-Credentials` is never sent: players authenticate with
 headers, not cookies. Responses carry `Vary: Origin`. `worker/src/cors.test.ts` and
 `worker/src/index.test.ts` pin this for each environment's configuration.
@@ -144,19 +157,25 @@ to a group as the group endpoints arrive.
 | Endpoint | Access | Anonymous | Non-member | Member | Organiser | Admin | Removed member |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `GET /health` | public | 200 | 200 | 200 | 200 | 200 | 200 |
-| `POST /players` (a new identity in the headers) | public | 201 | 201 | 201 | 201 | 201 | 201 |
+| `POST /players` (a new identity in the headers, a passing Turnstile token) | public | 201 | 201 | 201 | 201 | 201 | 201 |
 | `PATCH /players/:playerId` (own ID, rename) | self | 401 | 200 | 200 | 200 | 200 | 200 |
 
 `worker/src/players.test.ts` covers what the matrix cannot: another player's ID gets 404, a wrong
-secret 401, a deleted player 401, and an ID registered with another secret 409.
+secret 401, a deleted player 401, an ID registered with another secret 409, and a missing or failing
+Turnstile token 403.
+
+The Worker tests start the Worker through `worker/src/testWorker.ts`, which gives each request its own
+client IP (so the per-IP limit bites only where a test means it to) and stands a fake Siteverify on
+localhost that answers as Siteverify does for Cloudflare's always-passes test secret.
 
 ## Turnstile
 
 `verifyTurnstile` in `worker/src/turnstile.ts` checks a Turnstile token with Cloudflare's Siteverify,
 using the Worker secret `TURNSTILE_SECRET_KEY` and, when known, the visitor's IP. The spec puts the
-check on player and group creation; no endpoint calls it yet, so `POST /players` is open to scripts
-until it does (its place is marked in `worker/src/players.ts`). It fails closed, and
-`worker/src/turnstile.test.ts` pins each case:
+check on player and group creation. `POST /players` calls it through `refuseWithoutTurnstile`, which
+reads the token from the `X-Turnstile-Token` header and answers 403 `turnstile` unless it passes; it
+runs once the identity and body are known to be valid, since checking spends the token. Group
+creation uses the same function. It fails closed, and `worker/src/turnstile.test.ts` pins each case:
 
 | Case | Result |
 | --- | --- |
@@ -169,17 +188,59 @@ until it does (its place is marked in `worker/src/players.ts`). It fails closed,
 | `success: false` | fail, with Siteverify's error codes |
 | HTTP 200 with `success: true` | pass, with the answer's `hostname` and `action` |
 
-A pass does not check the hostname or action: each endpoint that uses the helper compares them with
-what its environment expects, so a token from a widget on another site is refused. Tokens are
-single-use, and Siteverify refuses a replayed one (`timeout-or-duplicate`).
+A pass from `verifyTurnstile` does not check the hostname; `refuseWithoutTurnstile` does
+(`hostnameAccepted`): the site the token was solved on must be one of the environment's
+`ALLOWED_ORIGINS`, by the same rule CORS uses, so a production token is refused by the preview Worker
+and the other way round, and a token from a widget on another site is refused. Under one of
+Cloudflare's test secrets, Siteverify always reports `example.com`, which is then the only hostname
+accepted. The action is not checked: one widget serves both creation screens. Tokens are single-use,
+and Siteverify refuses a replayed one (`timeout-or-duplicate`).
+
+The Worker tests point the check at a fake Siteverify through the `TURNSTILE_SITEVERIFY_URL` var,
+which only the test harness sets. No environment in `wrangler.jsonc` may set it, and
+`worker/src/index.test.ts` fails if one does.
 
 The tests also run against the real Siteverify with Cloudflare's test secrets (always passes, always
 fails, token already spent) and an unknown secret. Test secrets accept only the dummy token from test
 site keys and real secrets refuse it, so the test keys used locally and in CI cannot get past a
 deployed Worker. The app's build falls back to the test site key only outside a production build.
 
-The widget script is not on any page yet. When it is, the CSP gains
-`https://challenges.cloudflare.com` in `script-src` and `frame-src` (see above).
+The widget is on the Welcome screen, in `interaction-only` appearance: invisible unless Cloudflare
+needs the player to do something. Continue stays disabled until it has a token, and if the script
+cannot load, the build has no site key, or the widget gives up, the screen says it couldn't check
+the device. The CSP review is above.
+
+## Write limits
+
+The free plan cannot run up a bill, only stop (requirements.md), so these limits are about keeping
+gameSeater available: a script that writes in a loop should not use up D1's daily allowance for
+everyone.
+
+| Limit | As built | Pinned by |
+| --- | --- | --- |
+| Request body | 16 KB (`API_LIMITS.bodyBytes` in `packages/core/src/limits.ts`) on every route, checked before anything reads the body: by `Content-Length` when sent, otherwise by counting as it streams in. Over it: 413 `too-large` | `worker/src/limits.test.ts` (16 KB + 1 refused, a 16 KB body read, chunked bodies counted) |
+| Writes per client IP | 60 a minute per `CF-Connecting-IP` (set by Cloudflare, not by the client), every POST, PUT, PATCH and DELETE, before the body is read; reads are not counted. Over it: 429 `rate-limited`, `Retry-After: 60` | `worker/src/limits.test.ts`, and `worker/src/index.test.ts` in each environment's configuration |
+| Writes per player | 20 a minute per authenticated player, counted in `requirePlayer` after the secret is checked, so a stranger who knows a player's ID cannot use up that player's limit. Over it: 429 as above | `worker/src/limits.test.ts` |
+| Suggestions per night | 30 (`API_LIMITS.suggestionsPerNight`), with `capReached` in `worker/src/limits.ts`; over it: 409 `cap-reached`. The check and the insert are two statements, so two requests racing for the last place can both get in: the cap bounds abuse, not an exact total | `worker/src/limits.test.ts` (the helper: 30 allowed, the 31st refused); the endpoint arrives with suggestions |
+| Text fields | 200 characters (`API_LIMITS.textFieldMax`) unless a field has a tighter cap of its own (display names: 24). Free-text fields take their cap from it in their `packages/core` schema | `packages/core/src/limits.test.ts`, and each schema's tests |
+| D1's daily limit | When D1 refuses a query because the free plan's rows read or written for the day are used up, the Worker answers 503 `daily-limit` with `Retry-After` until midnight UTC, and the app shows "gameSeater is resting" with the reset time in the viewer's zone | `worker/src/errors.test.ts` (D1's documented messages), `app/src/App.test.tsx`, `e2e/onboarding.spec.ts` |
+
+**Why the Workers Rate Limiting binding.** The rate limits use two `ratelimits` bindings in
+`worker/wrangler.jsonc` (`IP_WRITE_LIMIT`, `PLAYER_WRITE_LIMIT`), each environment with its own
+namespace IDs so no counters are shared. The alternatives cost more of what the limits protect: a
+counter in D1 would spend D1 rows written on every request, the very allowance an attacker would be
+trying to use up, and a Durable Object adds requests and storage to another metered service.
+No charge for the binding appears in Cloudflare's Workers pricing, and a call to it is part of a
+Worker request that is already counted. Its counts are approximate: kept per Cloudflare location and eventually consistent,
+so a burst can pass the limit slightly before it bites. That suits abuse control, which needs an order
+of magnitude, not an exact count. Only 10 and 60 second periods exist, so the limits bound bursts,
+not daily totals. At the limits above, one IP can make at most 86,400 writes a day, close to D1's
+100,000 rows written, so the per-minute limits alone do not protect the daily allowance against a
+determined script: Turnstile on player and group creation stops scripts making identities cheaply,
+the per-player limit holds each identity to 20 writes a minute, and the daily limit failing closed
+(no bill, back at midnight UTC) is the backstop. Expected use (requirements.md: about 40 players, a
+few nights a week, under 5,000 writes on a busy night) stays far below every limit; a group on one
+venue's Wi-Fi shares an IP, and 60 writes a minute leaves room for a table of players saving at once.
 
 ## Supply chain and secrets
 

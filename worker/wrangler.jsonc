@@ -17,12 +17,18 @@
   },
   // Secrets come from `.dev.vars` locally (copy `.dev.vars.example`, which holds Cloudflare's
   // always-passes Turnstile test secret). Naming them here fixes the generated types, so a local
-  // `.dev.vars` cannot make them differ from CI's. Not yet named in `preview` and `production`:
-  // there `wrangler deploy` refuses to run until each one is set on the Worker, so they join those
-  // environments with the first endpoint that reads them. See docs/operations.md.
+  // `.dev.vars` cannot make them differ from CI's. In `preview` and `production`, `wrangler deploy`
+  // refuses to run until each one is set on the Worker. See docs/operations.md.
   "secrets": {
     "required": ["TURNSTILE_SECRET_KEY"],
   },
+  // Write rate limits (docs/security.md): every write per client IP, and every write by an
+  // authenticated player. The same limits in every environment; each environment has its own
+  // namespace IDs, which are unique within the Cloudflare account, so no counters are shared.
+  "ratelimits": [
+    { "name": "IP_WRITE_LIMIT", "namespace_id": "37001", "simple": { "limit": 60, "period": 60 } },
+    { "name": "PLAYER_WRITE_LIMIT", "namespace_id": "37002", "simple": { "limit": 20, "period": 60 } },
+  ],
   "d1_databases": [
     {
       "binding": "DB",
@@ -40,6 +46,13 @@
         // Pages preview deployments: `<hash>.gameseater.pages.dev` and the branch alias.
         "ALLOWED_ORIGINS": ["https://*.gameseater.pages.dev"],
       },
+      "secrets": {
+        "required": ["TURNSTILE_SECRET_KEY"],
+      },
+      "ratelimits": [
+        { "name": "IP_WRITE_LIMIT", "namespace_id": "37011", "simple": { "limit": 60, "period": 60 } },
+        { "name": "PLAYER_WRITE_LIMIT", "namespace_id": "37012", "simple": { "limit": 20, "period": 60 } },
+      ],
       "d1_databases": [
         {
           "binding": "DB",
@@ -56,6 +69,13 @@
       "vars": {
         "ALLOWED_ORIGINS": ["https://gameseater.pages.dev"],
       },
+      "secrets": {
+        "required": ["TURNSTILE_SECRET_KEY"],
+      },
+      "ratelimits": [
+        { "name": "IP_WRITE_LIMIT", "namespace_id": "37021", "simple": { "limit": 60, "period": 60 } },
+        { "name": "PLAYER_WRITE_LIMIT", "namespace_id": "37022", "simple": { "limit": 20, "period": 60 } },
+      ],
       "d1_databases": [
         {
           "binding": "DB",

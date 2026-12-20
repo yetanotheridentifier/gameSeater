@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createTestHarness, type TestHarness } from 'wrangler'
+import { PASSING_TOKEN, startWorker, type TestWorker } from './testWorker.ts'
 
 /**
  * The player endpoints (FR-ID-1 to 4) against the Worker in the local Workers runtime, with a local
@@ -14,18 +14,16 @@ const newIdentity = (): Identity => ({ id: randomUUID(), secret: randomBytes(16)
 const headersOf = ({ id, secret }: Identity) => ({ 'X-Player-Id': id, 'X-Player-Secret': secret })
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
-let server: TestHarness
+let worker: TestWorker
 /** Every secret any test sent, for the log check at the end. */
 const secretsSent: string[] = []
 
 beforeAll(async () => {
-  server = createTestHarness({ workers: [{ configPath: new URL('../wrangler.jsonc', import.meta.url) }] })
-  await server.listen()
-  await server.getWorker<Env>().applyD1Migrations('DB')
+  worker = await startWorker()
 })
 
 afterAll(async () => {
-  await server.close()
+  await worker.close()
 })
 
 /** Sends a JSON request and checks the answer does not carry the secret it was sent with. */
@@ -35,7 +33,7 @@ async function send(
   { identity, headers = {}, body }: { identity?: Identity; headers?: Record<string, string>; body?: unknown } = {},
 ) {
   if (identity) secretsSent.push(identity.secret)
-  const response = await server.fetch(path, {
+  const response = await worker.fetch(path, {
     method,
     headers: { ...(identity ? headersOf(identity) : {}), 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
@@ -48,11 +46,16 @@ async function send(
   return { status: response.status, text, json: () => JSON.parse(text) as unknown }
 }
 
-const register = (identity: Identity, displayName = 'Sam K') =>
-  send('POST', '/players', { identity, body: { displayName } })
+/** Registers `identity`; `token` null sends no Turnstile token at all. */
+const register = (identity: Identity, displayName = 'Sam K', token: string | null = PASSING_TOKEN) =>
+  send('POST', '/players', {
+    identity,
+    headers: token === null ? {} : { 'X-Turnstile-Token': token },
+    body: { displayName },
+  })
 
 async function row(id: string) {
-  const { DB } = await server.getWorker<Env>().getEnv()
+  const { DB } = await worker.harness.getWorker<Env>().getEnv()
   return DB.prepare('SELECT * FROM players WHERE id = ?').bind(id).first<Record<string, unknown>>()
 }
 
@@ -113,6 +116,32 @@ describe('POST /players', () => {
     const response = await send('POST', '/players', { identity: me, body })
     expect(response.status).toBe(400)
     expect(await row(me.id)).toBeNull()
+  })
+
+  describe('Turnstile', () => {
+    it.each([
+      ['no Turnstile token', null],
+      ['an empty token', ''],
+      ['a token Siteverify refuses', 'not-a-real-token'],
+      ['a token longer than Turnstile issues', 'x'.repeat(2049)],
+    ])('refuses %s with 403 and stores nothing', async (_label, token) => {
+      const me = newIdentity()
+      const response = await register(me, 'Sam K', token)
+      expect(response.status).toBe(403)
+      expect(response.json()).toEqual({ error: 'turnstile' })
+      expect(await row(me.id)).toBeNull()
+    })
+
+    it('checks the token only once the identity and body are valid, so a bad request spends no token', async () => {
+      const response = await send('POST', '/players', { headers: { 'X-Turnstile-Token': 'not-a-real-token' }, body: {} })
+      expect(response.status).toBe(400)
+    })
+
+    it('asks for a token on a retry too', async () => {
+      const me = newIdentity()
+      await register(me)
+      expect((await register(me, 'Sam K', null)).status).toBe(403)
+    })
   })
 })
 
@@ -183,13 +212,13 @@ describe('logging', () => {
     // logs at all; without it, empty logs would pass for the wrong reason.
     const me = newIdentity()
     await register(me)
-    const { DB } = await server.getWorker<Env>().getEnv()
+    const { DB } = await worker.harness.getWorker<Env>().getEnv()
     await DB.prepare('DROP TABLE players').run()
     const failed = await send('PATCH', `/players/${me.id}`, { identity: me, body: { displayName: 'Sam J' } })
     expect(failed.status).toBe(500)
     expect(failed.json()).toEqual({ error: 'internal' })
 
-    const logs = server.getLogs()
+    const logs = worker.harness.getLogs()
     expect(logs.map(log => log.message).join('\n')).toContain('request failed PATCH /players/:playerId')
     expect(secretsSent.length).toBeGreaterThan(10)
     const text = JSON.stringify(logs)

@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest'
-import { ApiError, apiBaseUrl, createApi, LOCAL_API_URL, PRODUCTION_API_URL } from './api.ts'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  ApiError,
+  apiBaseUrl,
+  createApi,
+  isDailyLimit,
+  LOCAL_API_URL,
+  PRODUCTION_API_URL,
+  watchDailyLimit,
+} from './api.ts'
 
 const me = { id: '3f2a91c4-5b6d-4e7f-8a9b-0c1d2e3f4a5b', secret: '0123456789abcdef0123456789abcdef' }
 const BASE = 'https://api.example.test'
@@ -35,11 +43,12 @@ function expectSecretOnlyInItsHeader(call: Call) {
 describe('the API client', () => {
   it('registers with the identity in headers and only the name in the body', async () => {
     const { calls, api } = recorder(201, { id: me.id, displayName: 'Sam K' })
-    expect(await api.registerPlayer(me, 'Sam K')).toEqual({ id: me.id, displayName: 'Sam K' })
+    expect(await api.registerPlayer(me, 'Sam K', 'turnstile-token')).toEqual({ id: me.id, displayName: 'Sam K' })
     const [call] = calls
     expect(call?.url).toBe(`${BASE}/players`)
     expect(call?.init.method).toBe('POST')
     expect(headerOf(call!, 'X-Player-Id')).toBe(me.id)
+    expect(headerOf(call!, 'X-Turnstile-Token')).toBe('turnstile-token')
     expect(headerOf(call!, 'Content-Type')).toBe('application/json')
     expect(JSON.parse(String(call?.init.body))).toEqual({ displayName: 'Sam K' })
     expectSecretOnlyInItsHeader(call!)
@@ -47,7 +56,7 @@ describe('the API client', () => {
 
   it('takes a retried registration (200) as success', async () => {
     const { api } = recorder(200, { id: me.id, displayName: 'Sam K' })
-    expect(await api.registerPlayer(me, 'Sam K')).toEqual({ id: me.id, displayName: 'Sam K' })
+    expect(await api.registerPlayer(me, 'Sam K', 'token')).toEqual({ id: me.id, displayName: 'Sam K' })
   })
 
   it('renames with PATCH on the player, the secret in its header only', async () => {
@@ -72,12 +81,47 @@ describe('the API client', () => {
 
   it.each([400, 401, 404, 409, 500])('throws an ApiError carrying the status for %i', async status => {
     const { api } = recorder(status, { error: 'x' })
-    await expect(api.renamePlayer(me, 'Sam K')).rejects.toEqual(new ApiError(status))
+    await expect(api.renamePlayer(me, 'Sam K')).rejects.toEqual(new ApiError(status, 'x'))
   })
 
   it('throws an ApiError for an answer that is not a player', async () => {
     const { api } = recorder(201, { id: me.id, secret: me.secret })
-    await expect(api.registerPlayer(me, 'Sam K')).rejects.toBeInstanceOf(ApiError)
+    await expect(api.registerPlayer(me, 'Sam K', 'token')).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it("carries the Worker's error code", async () => {
+    const { api } = recorder(503, { error: 'daily-limit' })
+    const error = await api.renamePlayer(me, 'Sam K').catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 503, code: 'daily-limit' })
+    expect(isDailyLimit(error)).toBe(true)
+  })
+
+  it.each([
+    ['another 503', new ApiError(503)],
+    ['a rate limit', new ApiError(429, 'rate-limited')],
+    ['a network failure', new TypeError('Failed to fetch')],
+  ])('does not take %s for the daily limit', (_label, error) => {
+    expect(isDailyLimit(error)).toBe(false)
+  })
+})
+
+describe('watchDailyLimit', () => {
+  it('tells the app when any call meets the daily limit, and still fails the call', async () => {
+    const { api } = recorder(503, { error: 'daily-limit' })
+    const onDailyLimit = vi.fn()
+    const watched = watchDailyLimit(api, onDailyLimit)
+    await expect(watched.renamePlayer(me, 'Sam K')).rejects.toBeInstanceOf(ApiError)
+    expect(onDailyLimit).toHaveBeenCalledOnce()
+  })
+
+  it('stays out of the way of other answers', async () => {
+    const onDailyLimit = vi.fn()
+    const ok = watchDailyLimit(recorder(200, { id: me.id, displayName: 'Sam K' }).api, onDailyLimit)
+    expect(await ok.renamePlayer(me, 'Sam K')).toEqual({ id: me.id, displayName: 'Sam K' })
+    const failing = watchDailyLimit(recorder(500, { error: 'internal' }).api, onDailyLimit)
+    await expect(failing.deletePlayer(me)).rejects.toBeInstanceOf(ApiError)
+    expect(onDailyLimit).not.toHaveBeenCalled()
   })
 })
 

@@ -6,7 +6,7 @@
  *
  * Test support only: the Worker does not import this module, so none of it is deployed.
  */
-import type { TestHarness } from 'wrangler'
+import { PASSING_TOKEN, type TestWorker } from './testWorker.ts'
 
 /** The callers the spec names. Every row gives a status for each, so a new kind breaks every row. */
 export const CALLERS = ['anonymous', 'nonMember', 'member', 'organiser', 'admin', 'removedMember'] as const
@@ -42,12 +42,16 @@ export function everyone(status: number): Record<CallerKind, number> {
 export const matrix: readonly MatrixRow[] = [
   { method: 'GET', path: '/health', access: 'public', expect: everyone(200) },
   {
-    // Anyone may register: the request names a new identity in its headers, whoever sends it.
+    // Anyone may register: the request names a new identity in its headers, whoever sends it, and
+    // carries a Turnstile token that passes.
     method: 'POST',
     path: '/players',
     access: 'public',
     expect: everyone(201),
-    request: () => ({ headers: identityHeaders(newIdentity()), body: { displayName: 'Matrix Player' } }),
+    request: () => ({
+      headers: { ...identityHeaders(newIdentity()), 'X-Turnstile-Token': PASSING_TOKEN },
+      body: { displayName: 'Matrix Player' },
+    }),
   },
   {
     method: 'PATCH',
@@ -62,7 +66,7 @@ export const matrix: readonly MatrixRow[] = [
 export type CallerIdentity = { headers: Record<string, string>; params: Record<string, string> }
 
 /** What a caller's setup can use to make its fixtures, such as registering a player or a group. */
-export type CallerContext = { fetch: TestHarness['fetch'] }
+export type CallerContext = { fetch: TestWorker['fetch'] }
 
 export type CallerSetup = (context: CallerContext) => Promise<CallerIdentity>
 
@@ -86,7 +90,7 @@ async function registeredPlayer({ fetch }: CallerContext): Promise<CallerIdentit
   const headers = identityHeaders(identity)
   const response = await fetch('/players', {
     method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json' },
+    headers: { ...headers, 'Content-Type': 'application/json', 'X-Turnstile-Token': PASSING_TOKEN },
     body: JSON.stringify({ displayName: 'Matrix Caller' }),
   })
   if (response.status !== 201) throw new Error(`registering a matrix caller gave ${response.status}`)

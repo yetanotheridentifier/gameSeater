@@ -7,9 +7,9 @@ flow of a request.
 
 | Package | Holds |
 | --- | --- |
-| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
-| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`). `src/players.ts` holds the player endpoints; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas |
-| `app` | The PWA. `src/api.ts` is the only module that calls the Worker; `src/player.ts` keeps this device's identity in localStorage; screens live under `src/onboarding/` and `src/me/` |
+| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
+| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts` holds the player endpoints; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
+| `app` | The PWA. `src/api.ts` is the only module that calls the Worker; `src/player.ts` keeps this device's identity in localStorage; screens live under `src/onboarding/` and `src/me/`, shared states under `src/states/`; `src/TurnstileWidget.tsx` renders Cloudflare's widget |
 
 ## Identity
 
@@ -65,11 +65,30 @@ Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`
 | Method and path | Who | Body | Answers |
 | --- | --- | --- | --- |
 | `GET /health` | Anyone | | 200 `{ "ok": true }` |
-| `POST /players` | Anyone | `{ "displayName" }`, identity in the headers | 201 `{ "id", "displayName" }`; 200 with the player as first registered when the same ID and secret register again; 400 for missing or malformed identity headers or body; 409 when the ID is registered with another secret, or was deleted |
+| `POST /players` | Anyone with a Turnstile token | `{ "displayName" }`, identity in the headers, the widget's token in `X-Turnstile-Token` | 201 `{ "id", "displayName" }`; 200 with the player as first registered when the same ID and secret register again (with a fresh token); 400 for missing or malformed identity headers or body; 403 `turnstile` when the token is missing or fails; 409 when the ID is registered with another secret, or was deleted |
 | `PATCH /players/:playerId` | The player themself | `{ "displayName" }` to rename, or `{ "delete": true }` | 200 `{ "id", "displayName" }` after a rename; 204 after a delete; 400 for a bad body; 401 without a live player's identity; 404 when `:playerId` is not the caller |
 
-No response carries the secret or its hash. Turnstile is not yet checked on `POST /players`; the place
-for it is marked in `worker/src/players.ts`.
+No response carries the secret or its hash. Every endpoint can also answer:
+
+| Status | `error` | When |
+| --- | --- | --- |
+| 413 | `too-large` | A request body over 16 KB (`API_LIMITS.bodyBytes`), refused before it is read |
+| 429 | `rate-limited` | Too many writes a minute from one IP, or by one player; `Retry-After: 60` |
+| 503 | `daily-limit` | D1's free daily limit is used up; `Retry-After` counts to midnight UTC, when it resets |
+| 500 | `internal` | Anything else that went wrong, with no detail |
+
+The app shows the daily limit as the "gameSeater is resting" state in place of the current screen
+(`app/src/states/Resting.tsx`), with the reset time in the viewer's zone; any call that meets it
+switches the state on (`watchDailyLimit` in `app/src/api.ts`), and Try again switches it off. Other
+failures keep the screen's own "Couldn't save" message.
+
+The Welcome screen renders the Turnstile widget (invisible unless Cloudflare needs the player to do
+something) and enables Continue once it has a token; after a failed registration it asks the widget
+for a fresh one, since a token is spent once checked.
+
+Count caps such as 30 suggestions a night (`API_LIMITS.suggestionsPerNight`) use `capReached` in
+`worker/src/limits.ts`, which the endpoint that owns the table calls before inserting; it answers 409
+`cap-reached` (`capReachedResponse`).
 
 ## Request flow
 
@@ -77,6 +96,7 @@ The app calls the Worker directly: `fetch` from `app/src/api.ts` to the Worker's
 with `credentials: 'omit'` and `referrerPolicy: 'no-referrer'`. Which Worker is set at build time:
 `VITE_API_URL` when given (pull request previews get the preview Worker from `deploy.yml`), otherwise
 the production Worker in a production build and `http://localhost:8787` in development. The Worker
-answers only the origins in its `ALLOWED_ORIGINS` with CORS headers (`security.md`), authenticates the
-caller where the endpoint needs it, validates the body, and reads and writes D1 with prepared
-statements only.
+answers only the origins in its `ALLOWED_ORIGINS` with CORS headers (`security.md`), counts a write
+against the client IP's rate limit, refuses a body over 16 KB, authenticates the caller where the
+endpoint needs it (counting a write against the player's rate limit too), validates the body, and
+reads and writes D1 with prepared statements only.

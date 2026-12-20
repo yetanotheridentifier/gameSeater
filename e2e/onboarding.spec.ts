@@ -14,7 +14,7 @@ const PRODUCTION_API = 'https://gameseater-api.dmgctrl.workers.dev'
 const cors = {
   'Access-Control-Allow-Origin': APP_URL,
   'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH',
-  'Access-Control-Allow-Headers': 'Content-Type,X-Player-Id,X-Player-Secret',
+  'Access-Control-Allow-Headers': 'Content-Type,X-Player-Id,X-Player-Secret,X-Turnstile-Token',
   Vary: 'Origin',
 }
 
@@ -67,6 +67,8 @@ test('a new player names themself, renames, and deletes themself', async ({ page
     `PATCH ${PRODUCTION_API}/players/:id`,
     `PATCH ${PRODUCTION_API}/players/:id`,
   ])
+  // Registration carries the token Cloudflare's real widget made with the test site key.
+  expect(requests[0]!.headers()['x-turnstile-token']).toBe('XXXX.DUMMY.TOKEN.XXXX')
   const secret = requests[0]!.headers()['x-player-secret']
   expect(secret).toMatch(/^[0-9a-f]{32}$/)
   for (const request of requests) {
@@ -77,4 +79,38 @@ test('a new player names themself, renames, and deletes themself', async ({ page
   }
   // Delete me forgets the identity on the device too.
   expect(await page.evaluate(() => localStorage.length)).toBe(0)
+})
+
+test("says gameSeater is resting when the Worker reports D1's daily limit, and keeps the name", async ({ page }) => {
+  let limited = true
+  await page.route('https://*.workers.dev/**', async route => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    if (limited) {
+      return route.fulfill({
+        status: 503,
+        headers: { ...cors, 'Content-Type': 'application/json', 'Retry-After': '3600' },
+        body: JSON.stringify({ error: 'daily-limit' }),
+      })
+    }
+    const body = request.postDataJSON() as { displayName: string }
+    return route.fulfill({
+      status: 201,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: request.headers()['x-player-id'], displayName: body.displayName }),
+    })
+  })
+  await page.goto('/')
+  await page.getByLabel('Your name in the group').fill('Sam K')
+  await page.getByRole('button', { name: 'Continue' }).click()
+
+  await expect(page.getByRole('heading', { name: 'gameSeater is resting' })).toBeVisible()
+  await expect(page.getByText(/We hit today's free usage limit\. Everything is saved, and it will work again from \d\d:\d\d/)).toBeVisible()
+
+  // Once the limit has reset, Try again returns to the name as it was, and registering works.
+  limited = false
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByLabel('Your name in the group')).toHaveValue('Sam K')
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'Nights' })).toBeVisible()
 })

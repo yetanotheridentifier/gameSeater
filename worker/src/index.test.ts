@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createTestHarness, type TestHarness } from 'wrangler'
+import { randomIp, startWorker, type TestWorker } from './testWorker.ts'
 
 describe('wrangler.jsonc', () => {
   it('sends the Worker logs nowhere: no Workers Logs, Logpush or Tail Workers in any environment', () => {
@@ -10,6 +10,11 @@ describe('wrangler.jsonc', () => {
     for (const key of ['observability', 'logpush', 'tail_consumers', 'streaming_tail_consumers']) {
       expect(config).not.toContain(`"${key}"`)
     }
+  })
+
+  it('never points Turnstile checks anywhere but Siteverify: the URL override is for tests only', () => {
+    const config = readFileSync(new URL('../wrangler.jsonc', import.meta.url).pathname, 'utf8')
+    expect(config).not.toContain('TURNSTILE_SITEVERIFY_URL')
   })
 })
 
@@ -40,18 +45,32 @@ const environments = [
 ]
 
 describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
-  let server: TestHarness
+  let server: TestWorker
 
   beforeAll(async () => {
-    server = createTestHarness({
-      workers: [{ configPath: new URL('../wrangler.jsonc', import.meta.url), env }],
-    })
-    await server.listen()
-    await server.getWorker<Env>().applyD1Migrations('DB')
+    server = await startWorker({ env })
   })
 
   afterAll(async () => {
     await server.close()
+  })
+
+  it('has both write rate limits and the Turnstile secret bound', async () => {
+    const bindings = await server.harness.getWorker<Env>().getEnv()
+    expect(typeof bindings.IP_WRITE_LIMIT.limit).toBe('function')
+    expect(typeof bindings.PLAYER_WRITE_LIMIT.limit).toBe('function')
+    expect(bindings.TURNSTILE_SECRET_KEY).toBeTruthy()
+  })
+
+  it('refuses the 61st write a minute from one IP with 429, in this environment too', async () => {
+    const ip = randomIp()
+    const statuses: number[] = []
+    for (let i = 0; i < 61; i++) {
+      const response = await server.fetch('/players', { method: 'POST', headers: { 'CF-Connecting-IP': ip } })
+      statuses.push(response.status)
+    }
+    expect(statuses.slice(0, 60).every(status => status === 400)).toBe(true)
+    expect(statuses[60]).toBe(429)
   })
 
   it('answers /health with 200 and ok', async () => {
@@ -66,7 +85,7 @@ describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
   })
 
   it('has the migrations applied to its D1 database', async () => {
-    const { DB } = await server.getWorker<Env>().getEnv()
+    const { DB } = await server.harness.getWorker<Env>().getEnv()
     const { results } = await DB.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>()
     expect(results.map(row => row.name)).toEqual(['0001_baseline.sql', '0002_players.sql'])
   })
@@ -90,7 +109,7 @@ describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
       headers: {
         Origin: origin,
         'Access-Control-Request-Method': 'PUT',
-        'Access-Control-Request-Headers': 'content-type, x-player-id, x-player-secret',
+        'Access-Control-Request-Headers': 'content-type, x-player-id, x-player-secret, x-turnstile-token',
       },
     })
     expect(response.status).toBe(204)
@@ -105,6 +124,7 @@ describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
       'Content-Type',
       'X-Player-Id',
       'X-Player-Secret',
+      'X-Turnstile-Token',
     ])
   })
 
