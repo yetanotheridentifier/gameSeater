@@ -1,0 +1,6 @@
+# Local secrets for `wrangler dev`. Copy this file to `.dev.vars` (gitignored) in this folder.
+# Only Cloudflare's published test keys belong here: never a real secret.
+
+# Cloudflare's always-passes Turnstile test secret. It accepts only the dummy token that the test site
+# keys produce. For the always-fails case use 2x0000000000000000000000000000000AA.
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA

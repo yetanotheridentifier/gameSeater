@@ -68,6 +68,36 @@ can call the API from anywhere, which is why every endpoint authorises the calle
 The app's CSP has `connect-src 'self'` until the front end calls the API, at which point the
 production Worker's workers.dev origin is added to `connect-src` in `app/public/_headers`.
 
+## Turnstile
+
+`verifyTurnstile` in `worker/src/turnstile.ts` checks a Turnstile token with Cloudflare's Siteverify,
+using the Worker secret `TURNSTILE_SECRET_KEY` and, when known, the visitor's IP. The spec puts the
+check on player and group creation; no endpoint calls it yet. It fails closed, and
+`worker/src/turnstile.test.ts` pins each case:
+
+| Case | Result |
+| --- | --- |
+| Secret unset or empty | fail, Siteverify not called |
+| Token missing, empty or not a string | fail, Siteverify not called |
+| Token longer than 2,048 characters (the most Turnstile issues) | fail, Siteverify not called |
+| Network error, or no answer within 10 seconds | fail |
+| Any HTTP status but 200, whatever the body says | fail |
+| Body that is not a JSON object, or whose `success` is not exactly `true` or `false` | fail |
+| `success: false` | fail, with Siteverify's error codes |
+| HTTP 200 with `success: true` | pass, with the answer's `hostname` and `action` |
+
+A pass does not check the hostname or action: each endpoint that uses the helper compares them with
+what its environment expects, so a token from a widget on another site is refused. Tokens are
+single-use, and Siteverify refuses a replayed one (`timeout-or-duplicate`).
+
+The tests also run against the real Siteverify with Cloudflare's test secrets (always passes, always
+fails, token already spent) and an unknown secret. Test secrets accept only the dummy token from test
+site keys and real secrets refuse it, so the test keys used locally and in CI cannot get past a
+deployed Worker. The app's build falls back to the test site key only outside a production build.
+
+The widget script is not on any page yet. When it is, the CSP gains
+`https://challenges.cloudflare.com` in `script-src` and `frame-src` (see above).
+
 ## Supply chain and secrets
 
 - **Dependabot** (`.github/dependabot.yml`) checks npm (the root lockfile covers every workspace) and
@@ -79,6 +109,8 @@ production Worker's workers.dev origin is added to `connect-src` in `app/public/
 - **Secret scanning and push protection** are on for the repository (a repository setting, not a file).
   A push containing a recognised secret is rejected.
 - GitHub Actions are pinned to commit SHAs and every workflow declares least-privilege `permissions:`.
+- The Turnstile secret key is a Worker secret, set on each Worker in Cloudflare and held nowhere in
+  GitHub; locally it is Cloudflare's test secret in the gitignored `worker/.dev.vars`.
 - The Cloudflare API token is a secret of the `preview` and `production` GitHub environments, not of
   the repository, so only the deploy jobs can read it, and a production deploy waits for the
   repository owner's approval. Its permissions are in `docs/operations.md`. Cloudflare scopes token
