@@ -174,15 +174,17 @@ export const fixtures: Fixture[] = [
     expected: optimal({}, 0, 0, 0, 0),
   },
   {
-    // The only game has no teacher, so no table may run, yet both Yes players must sit.
-    name: 'infeasible: no teacher for the only game',
+    // The only game has no teacher, so under the hard rules no table may run, yet both Yes players
+    // must sit. Softened: x runs without a teacher. x{a,b}: ranks 1 + 1 = 2, deviation 0. Total 2.
+    name: 'softened: no teacher for the only game',
     input: { games: [game('x', 0, 2, 2, 2)], players: [yes('a', 'x'), yes('b', 'x')] },
-    expected: { status: 'infeasible' },
+    expected: optimal({ x: ['a', 'b'] }, 2, 0, 0, 2),
   },
   {
-    // One Yes player cannot reach any table's minimum of 2.
-    name: 'infeasible: one Yes player cannot meet a minimum',
+    // One Yes player cannot reach any table's minimum of 2. Softened: a sits at x alone, one seat
+    // short. Rank 1; deviation |1 - 2| = 1. Total 1 + 1.5 = 2.5.
+    name: 'softened: one Yes player cannot meet a minimum',
     input: { games: [game('x', 0, 2, 2, 3)], players: [yes('a', 'x*')] },
-    expected: { status: 'infeasible' },
+    expected: optimal({ x: ['a'] }, 1, 1, 0, 2.5),
   },
 ]

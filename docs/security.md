@@ -24,17 +24,31 @@ The Content-Security-Policy:
 | Directive | Sources | Note |
 | --- | --- | --- |
 | `default-src` | `'none'` | Anything not named below is refused |
-| `script-src` | `'self'` | No inline script, `eval` or third-party script. The service worker is registered from the external `registerSW.js`, and the build emits no inline script |
+| `script-src` | `'self' 'wasm-unsafe-eval'` | No inline script, `eval` or third-party script. The service worker is registered from the external `registerSW.js`, and the build emits no inline script. `'wasm-unsafe-eval'`: see below |
 | `style-src` | `'self'` | The build emits one stylesheet and no inline `<style>` or `style=""`. React's `style` prop sets styles through the DOM, which the CSP allows |
 | `img-src`, `font-src`, `manifest-src`, `worker-src` | `'self'` | Icons, the web manifest, the service worker (and later the optimiser's Web Worker) |
 | `connect-src` | `'self'` | The service worker's precache. The API Worker's origin is added here when it exists |
 | `frame-ancestors` | `'none'` | The app cannot be framed (clickjacking) |
 | `object-src`, `base-uri`, `form-action` | `'none'` | No plugins, no `<base>` rewriting, no form posts: forms are handled in script |
 
+**`'wasm-unsafe-eval'`** lets the page and its Web Workers compile WebAssembly, and nothing else:
+`eval`, `new Function` and string timers stay blocked (that would be `'unsafe-eval'`, which the CSP
+does not have and `app/src/hosting.test.ts` refuses). The optimiser needs it: HiGHS is WebAssembly,
+and the spec runs the optimiser on the client only, in a Web Worker, so the server never solves
+anything. The module it compiles is `highs.wasm`, emitted by the build as a same-origin asset and
+fetched under `connect-src 'self'`, so the directive admits no code from anywhere else. Without it,
+Chromium refuses with "Compiling or instantiating WebAssembly module violates the following Content
+Security policy directive"; `e2e/devPage.spec.ts` solves in the Web Worker under the production
+headers and fails on any CSP violation. The shared Zod schemas run in Zod's `jitless` mode, so Zod
+never probes for `new Function` (the probe alone is reported as a violation).
+
+The optimiser dev page (`/dev`, docs/operations.md) is built into pull request previews only, never
+production, and validates what is pasted into it with the core input schema (length, count and
+character caps) before solving. It renders text through React only.
+
 Known additions to come, each a deliberate widening with its own review: the API Worker's origin in
-`connect-src`; `'wasm-unsafe-eval'` in `script-src` for the HiGHS WebAssembly solver; and Turnstile's
-`https://challenges.cloudflare.com` in `script-src` and `frame-src`, the one third-party script the
-spec allows.
+`connect-src`; and Turnstile's `https://challenges.cloudflare.com` in `script-src` and `frame-src`, the
+one third-party script the spec allows.
 
 Pages also adds `Access-Control-Allow-Origin: *` to static assets. It is left in place: everything
 served is public, no response carries credentials, and `Cross-Origin-Resource-Policy` still stops

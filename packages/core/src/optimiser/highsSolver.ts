@@ -8,6 +8,7 @@
  */
 import type { Highs, Model, ModelData } from 'highs'
 import { scoreSeating, sortedGames, sortedMaybePlayers, sortedYesPlayers, tablesOf } from './score.ts'
+import { seatingViolations, softPenalties, type Penalties } from './softening.ts'
 import {
   DEFAULT_WEIGHTS,
   type MaybePlan,
@@ -92,8 +93,12 @@ function rowBuilder() {
  * Stage 1. Columns: x_pg (binary) at p·G + g, then y_g (binary) at P·G + g, then d_g (continuous,
  * ≥ 0) at P·G + G + g. Rows follow the spec's constraints 1 to 5; constraint 6 is folded into x's
  * cost: a seat costs its rank, or M at a game the player did not rank.
+ *
+ * Softened (given penalties): three more columns per game, all continuous and ≥ 0, each costing its
+ * penalty: t_g ≤ 1 at P·G + 2G + g lets table g run without a teacher, s_g at P·G + 3G + g counts
+ * seats short of min_g and e_g at P·G + 4G + g seats over max_g. Every game may run.
  */
-function buildStage1Model(input: OptimiserInput, highs: Highs): ChoiceModel {
+function buildStage1Model(input: OptimiserInput, highs: Highs, penalties?: Penalties): ChoiceModel {
   const weights = input.weights ?? DEFAULT_WEIGHTS
   const players = sortedYesPlayers(input)
   const games = sortedGames(input)
@@ -102,7 +107,10 @@ function buildStage1Model(input: OptimiserInput, highs: Highs): ChoiceModel {
   const x = (p: number, g: number) => p * G + g
   const y = (g: number) => P * G + g
   const d = (g: number) => P * G + G + g
-  const numCols = P * G + 2 * G
+  const t = (g: number) => P * G + 2 * G + g
+  const s = (g: number) => P * G + 3 * G + g
+  const e = (g: number) => P * G + 4 * G + g
+  const numCols = P * G + (penalties ? 5 : 2) * G
 
   const colCost = new Float64Array(numCols)
   const colLower = new Float64Array(numCols)
@@ -120,13 +128,26 @@ function buildStage1Model(input: OptimiserInput, highs: Highs): ChoiceModel {
   })
   games.forEach((game, g) => {
     const hasTeacher = players.some((_, p) => rank[p]?.get(game.id)?.canTeach === true)
-    // A game nobody can teach, or whose minimum the Yes players cannot reach, never runs.
-    const canRun = hasTeacher && game.minPlayers <= Math.min(P, game.maxPlayers)
+    // Under the hard rules a game nobody can teach, or whose minimum the Yes players cannot reach,
+    // never runs. Softened, any game may run.
+    const canRun = penalties !== undefined || (hasTeacher && game.minPlayers <= Math.min(P, game.maxPlayers))
     colUpper[y(g)] = canRun ? 1 : 0
     integrality[y(g)] = integer
     colCost[d(g)] = weights.deviation
     colUpper[d(g)] = highs.infinity
     integrality[d(g)] = continuous
+    if (penalties) {
+      const slacks: [number, number, number][] = [
+        [t(g), penalties.teacher, 1],
+        [s(g), penalties.offCountSeat, highs.infinity],
+        [e(g), penalties.offCountSeat, highs.infinity],
+      ]
+      for (const [col, cost, upper] of slacks) {
+        colCost[col] = cost
+        colUpper[col] = upper
+        integrality[col] = continuous
+      }
+    }
   })
 
   const { row, finish } = rowBuilder()
@@ -138,15 +159,17 @@ function buildStage1Model(input: OptimiserInput, highs: Highs): ChoiceModel {
   players.forEach((_, p) => row(1, 1, games.map((_, g): [number, number] => [x(p, g), 1])))
   // 2. Only running games have players: x_pg - y_g ≤ 0.
   players.forEach((_, p) => games.forEach((_, g) => row(-inf, 0, [[x(p, g), 1], [y(g), -1]])))
+  // A softened rule's row gains its slack column: [column, coefficient], or nothing when hard.
+  const slack = (col: number, coefficient: number): Entry[] => (penalties ? [[col, coefficient]] : [])
   games.forEach((game, g) => {
-    // 3. A Yes teacher at every running table: Σ_{p ∈ T_g} x_pg - y_g ≥ 0.
+    // 3. A Yes teacher at every running table: Σ_{p ∈ T_g} x_pg (+ t_g) - y_g ≥ 0.
     const teachers = players.flatMap((_, p): [number, number][] =>
       rank[p]?.get(game.id)?.canTeach === true ? [[x(p, g), 1]] : [],
     )
-    row(0, inf, [...teachers, [y(g), -1]])
-    // 4. Minimum and maximum: Σ_p x_pg - min_g y_g ≥ 0 and Σ_p x_pg - max_g y_g ≤ 0.
-    row(0, inf, [...seats(g, 1), [y(g), -game.minPlayers]])
-    row(-inf, 0, [...seats(g, 1), [y(g), -game.maxPlayers]])
+    row(0, inf, [...teachers, ...slack(t(g), 1), [y(g), -1]])
+    // 4. Minimum and maximum: Σ_p x_pg (+ s_g) - min_g y_g ≥ 0 and Σ_p x_pg (- e_g) - max_g y_g ≤ 0.
+    row(0, inf, [...seats(g, 1), ...slack(s(g), 1), [y(g), -game.minPlayers]])
+    row(-inf, 0, [...seats(g, 1), ...slack(e(g), -1), [y(g), -game.maxPlayers]])
     // 5. Deviation: d_g - Σ_p x_pg + n_g y_g ≥ 0 and d_g + Σ_p x_pg - n_g y_g ≥ 0.
     row(0, inf, [[d(g), 1], ...seats(g, -1), [y(g), game.preferredPlayers]])
     row(0, inf, [[d(g), 1], ...seats(g, 1), [y(g), -game.preferredPlayers]])
@@ -282,8 +305,19 @@ function solveStage1(input: OptimiserInput, highs: Highs, options: HighsSolverOp
   const seatingOf = (positions: number[]) =>
     new Map(positions.map((g, p) => [playerIds[p] ?? '', gameIds[g] ?? '']))
   const totalOf = (positions: number[]) => scoreSeating(input, seatingOf(positions)).total
-  const positions = solveLexicographic(highs, buildStage1Model(input, highs), totalOf, options)
-  if (!positions) return { status: 'infeasible' }
+  let positions = solveLexicographic(highs, buildStage1Model(input, highs), totalOf, options)
+  if (!positions) {
+    // No plan meets the hard rules: solve again with the teacher and size rules softened.
+    const penalties = softPenalties(input)
+    const softTotalOf = (solved: number[]) => {
+      const seating = seatingOf(solved)
+      const { offCountSeats, untaughtTables } = seatingViolations(input, seating)
+      return scoreSeating(input, seating).total + penalties.teacher * untaughtTables + penalties.offCountSeat * offCountSeats
+    }
+    positions = solveLexicographic(highs, buildStage1Model(input, highs, penalties), softTotalOf, options)
+    // Every Yes player at any game meets every softened row, so this model always has a solution.
+    if (!positions) throw new Error('HiGHS found no softened plan')
+  }
   const seating = seatingOf(positions)
   return { status: 'optimal', plan: { tables: tablesOf(input, seating), score: scoreSeating(input, seating) } }
 }
@@ -291,11 +325,11 @@ function solveStage1(input: OptimiserInput, highs: Highs, options: HighsSolverOp
 export function createHighsSolver(options: HighsSolverOptions = {}): Stage1Solver {
   return {
     async solve(input) {
-      // Decided without loading HiGHS: no Yes players is the empty plan, no games seats nobody.
+      // Decided without loading HiGHS: no Yes players is the empty plan, and no games has no plan.
       if (sortedYesPlayers(input).length === 0) {
         return { status: 'optimal', plan: { tables: [], score: scoreSeating(input, new Map()) } }
       }
-      if (input.games.length === 0) return { status: 'infeasible' }
+      if (input.games.length === 0) return { status: 'no-games' }
       return solveStage1(input, await loadHighs(), options)
     },
   }
@@ -315,9 +349,11 @@ interface MaybeChoices {
 
 function maybeChoices(input: OptimiserInput, stage1: Plan): MaybeChoices {
   const games = sortedGames(input)
+  // None at a game that does not run, or that a softened stage 1 has filled past its maximum: a
+  // negative bound on a row of columns fixed at 0 would make the model infeasible.
   const room = games.map((game) => {
     const table = stage1.tables.find((t) => t.gameId === game.id)
-    return table ? game.maxPlayers - table.playerIds.length : 0
+    return table ? Math.max(0, game.maxPlayers - table.playerIds.length) : 0
   })
   const maybes = sortedMaybePlayers(input)
   const choices = maybes.map((m) =>

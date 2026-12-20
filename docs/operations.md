@@ -28,8 +28,9 @@ Each deployed environment is also a GitHub environment of the same name (Setting
 the GitHub environment being deployed:
 
 - **pages** builds the app with `npm run build` and uploads `app/dist` with `wrangler pages deploy`.
-  On a pull request, a second job with `pull-requests: write` posts the preview URL on the PR and
-  updates that comment on later pushes.
+  On a pull request the build sets `VITE_DEV_PAGE=true`, which adds the optimiser dev page (below);
+  production builds never do. On a pull request, a second job with `pull-requests: write` posts the
+  preview URL on the PR and updates that comment on later pushes.
 - **worker** applies the D1 migrations (`wrangler d1 migrations apply DB --remote --env <env>`), then
   deploys the Worker (`wrangler deploy --env <env>`), then calls `/health` on its workers.dev URL and
   fails if it does not answer. It refuses to run while `worker/wrangler.jsonc` still has a
@@ -42,6 +43,23 @@ The deploy is separate from CI and is not a required check: `check` in `ci.yml` 
 `CLOUDFLARE_ACCOUNT_ID` is unset, so no production run waits for approval before Cloudflare is set
 up. When the token is not available to a run (it is not set, the PR comes from a fork, or Dependabot
 opened it), each job skips with a "deploy skipped" notice and succeeds.
+
+## The optimiser dev page
+
+`/dev` on a preview deploy is a page for checking the optimiser by hand: paste an input as JSON (or
+load the seeded 30 players x 15 games benchmark, with 8 Maybes), solve it, and read the plan, the
+score terms, the warnings and the time of every solve. It solves in a Web Worker, as the app will,
+and the first solve includes loading HiGHS, so the second solve's time is the one to compare with the
+spec's target of under 2 s on a mid-range phone.
+
+- On a pull request's preview: `https://<hash>.gameseater.pages.dev/dev`, the URL the deploy posts on
+  the PR with `/dev` added. The branch alias (`https://<branch>.gameseater.pages.dev/dev`) points at
+  the branch's latest preview.
+- Preview deployments stay in the Pages project after their PR merges, so an old PR's URL keeps
+  working; any open PR's preview has the page too.
+- Locally, `npm run dev` serves it at http://localhost:5173/dev.html.
+- In production it does not exist: `/dev` there is the app shell. `scripts/build.test.ts` builds the
+  app both ways and checks that the production output has no dev page, no chunk of it and no HiGHS.
 
 ## Migrations
 
@@ -82,9 +100,10 @@ are idempotent (`CREATE ... IF NOT EXISTS`, `INSERT OR REPLACE`), so it is safe 
 ## End-to-end tests
 
 `npm run e2e` runs Playwright (`playwright.config.ts`, tests in `e2e/`) in Chromium on a Pixel 7
-viewport. It builds the app and starts two servers itself: `wrangler pages dev app/dist` on port 8788,
-which applies `app/public/_headers` as Cloudflare Pages does (`vite preview` does not), and
-`wrangler dev` on port 8789 with local D1 and the migrations applied. A running `npm run dev` or
+viewport. It builds the app twice and starts three servers itself: `wrangler pages dev app/dist` on
+port 8788, which applies `app/public/_headers` as Cloudflare Pages does (`vite preview` does not);
+the preview build (`VITE_DEV_PAGE=true`, into `app/dist-preview`) the same way on port 8790, for the
+dev page test; and `wrangler dev` on port 8789 with local D1 and the migrations applied. A running `npm run dev` or
 `npm run preview` is left alone. Locally, servers already running on those ports are reused.
 
 Every test imports `test` from `e2e/fixtures.ts`, which fails any test whose page raises a

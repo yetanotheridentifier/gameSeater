@@ -58,10 +58,16 @@ describe('_headers', () => {
       expect(sources('default-src')).toEqual(["'none'"])
     })
 
-    it('loads scripts, styles, images, fonts, the manifest and workers from the site only', () => {
-      for (const directive of ['script-src', 'style-src', 'img-src', 'font-src', 'manifest-src', 'worker-src']) {
+    it('loads styles, images, fonts, the manifest and workers from the site only', () => {
+      for (const directive of ['style-src', 'img-src', 'font-src', 'manifest-src', 'worker-src']) {
         expect(sources(directive), directive).toEqual(["'self'"])
       }
+    })
+
+    it('loads scripts from the site only, and may compile WebAssembly for the optimiser', () => {
+      // 'wasm-unsafe-eval' lets the page and its Web Worker compile WebAssembly (HiGHS) and nothing
+      // else: eval and new Function stay blocked.
+      expect(sources('script-src')).toEqual(["'self'", "'wasm-unsafe-eval'"])
     })
 
     it('connects to the site only until the API Worker origin is added', () => {

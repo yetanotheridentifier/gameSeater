@@ -11,9 +11,12 @@ import { defineConfig, devices } from '@playwright/test'
  */
 const APP_PORT = 8788
 const WORKER_PORT = 8789
+const PREVIEW_PORT = 8790
 
 export const APP_URL = `http://localhost:${APP_PORT}`
 export const WORKER_URL = `http://localhost:${WORKER_PORT}`
+/** The preview-style build (`VITE_DEV_PAGE=true`, as deploy.yml builds pull requests), with the dev page. */
+export const PREVIEW_URL = `http://localhost:${PREVIEW_PORT}`
 
 const wrangler = 'npx --no-install wrangler'
 
@@ -41,6 +44,14 @@ export default defineConfig({
       // The production build, served from the Pages emulator.
       command: `npm run build && ${wrangler} pages dev app/dist --port ${APP_PORT}`,
       url: APP_URL,
+      reuseExistingServer: !process.env.CI,
+      timeout: 180_000,
+    },
+    {
+      // The preview build, as pull requests deploy it: the production build plus the dev page.
+      command: `npm run build --workspace app -- --outDir dist-preview && ${wrangler} pages dev app/dist-preview --port ${PREVIEW_PORT}`,
+      env: { VITE_DEV_PAGE: 'true' },
+      url: PREVIEW_URL,
       reuseExistingServer: !process.env.CI,
       timeout: 180_000,
     },

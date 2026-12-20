@@ -79,12 +79,20 @@ export interface Plan {
   score: Score
 }
 
-export type Stage1Result = { status: 'optimal'; plan: Plan } | { status: 'infeasible' }
+/**
+ * "optimal": the best plan under the hard rules, or, when no plan meets them, the best plan with the
+ * teacher and size rules softened (see docs/optimiser.md). "no-games": there are Yes players but no
+ * game to seat them at, the one input that has no plan at all.
+ */
+export type Stage1Result = { status: 'optimal'; plan: Plan } | { status: 'no-games' }
 
 /**
  * Stage 1 of the two-stage solve: Yes players only, Maybes left out. Returns the optimal plan under
- * the hard constraints, choosing among equally good plans by the tie-break rule, or "infeasible" when
- * no plan meets them.
+ * the hard constraints, choosing among equally good plans by the tie-break rule. When no plan meets
+ * them it re-solves with the teacher rule (a Yes teacher at every running table) and the size rule
+ * (min and max) softened under penalties large enough that the plan breaks them as little as possible:
+ * first the fewest seats outside a table's range, then the fewest tables without a teacher, then the
+ * spec objective. A Yes player is always seated unless there is no game at all.
  */
 export interface Stage1Solver {
   solve(input: OptimiserInput): Promise<Stage1Result>
@@ -112,5 +120,30 @@ export interface Stage2Solver {
   solve(input: OptimiserInput, stage1: Plan): Promise<MaybePlan>
 }
 
-/** Both stages: stage 1's plan and stage 2's Maybe seating over it. */
-export type TwoStageResult = { status: 'optimal'; plan: Plan; maybes: MaybePlan } | { status: 'infeasible' }
+/**
+ * Something the plan's organiser should see (FR-TP-3). Each names the rule a plan breaks and carries
+ * what the plan screen needs to show it; docs/optimiser.md maps each to the designs.
+ *
+ * - `off-count`: a running table outside its player range. Below the minimum counts Yes players only
+ *   (a table reaches its minimum with Yes players alone, FR-TP-5); above the maximum counts everyone
+ *   seated there. The only warning that blocks publishing (FR-TP-4).
+ * - `no-teacher`: a running table with no Yes player who ranked its game and can teach it.
+ * - `unranked-seat`: a player seated at a game they did not rank.
+ * - `maybe-unseated`: a Maybe with no seat ("unseated, if coming").
+ */
+export type Warning =
+  | { type: 'off-count'; gameId: string; side: 'below-min'; confirmed: number; min: number }
+  | { type: 'off-count'; gameId: string; side: 'above-max'; seated: number; max: number }
+  | { type: 'no-teacher'; gameId: string }
+  | { type: 'unranked-seat'; gameId: string; playerId: string }
+  | { type: 'maybe-unseated'; playerId: string }
+
+export type WarningType = Warning['type']
+
+/**
+ * Both stages: stage 1's plan, stage 2's Maybe seating over it, and the warnings for the two
+ * together. "no-games" when there are Yes players and no game.
+ */
+export type TwoStageResult =
+  | { status: 'optimal'; plan: Plan; maybes: MaybePlan; warnings: Warning[] }
+  | { status: 'no-games' }

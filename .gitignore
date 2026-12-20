@@ -11,6 +11,7 @@ node_modules/
 
 # Build output (Vite, and vite-plugin-pwa's dev service worker)
 dist/
+dist-preview/
 dev-dist/
 .vite/
 vite.config.*.timestamp-*

@@ -1,6 +1,6 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { inputArb } from './arbitraries.ts'
+import { anyInputArb, inputArb } from './arbitraries.ts'
 import {
   bruteForceSolver,
   bruteForceStage1,
@@ -11,8 +11,10 @@ import {
   MAX_BRUTE_FORCE_PLAYERS,
 } from './bruteForce.ts'
 import { scoreSeating, sortedGames, sortedMaybePlayers, sortedYesPlayers } from './score.ts'
+import { softenedContract, SOFTENED_ORACLE_SHAPE } from './softenedContract.ts'
 import { expectSameResult, ORACLE_SHAPE, solverContract } from './solverContract.ts'
 import { STAGE2_ORACLE_SHAPE, stage2Contract } from './stage2Contract.ts'
+import { game, maybe, yes } from './fixtures.ts'
 import { stage2Fixtures } from './stage2Fixtures.ts'
 import type { OptimiserInput } from './types.ts'
 
@@ -72,6 +74,61 @@ describe('brute force oracle', () => {
     )
   })
 
+  it('with no plan under the hard rules, no seating breaks them less, and none as good comes earlier', () => {
+    const withSeating = anyInputArb(SOFTENED_ORACLE_SHAPE).chain((input) => {
+      const yesCount = input.players.filter((p) => p.attendance === 'yes').length
+      const gameIndex = fc.nat({ max: input.games.length - 1 })
+      return fc.tuple(fc.constant(input), fc.array(gameIndex, { minLength: yesCount, maxLength: yesCount }))
+    })
+    // Seats outside a table's range, tables without a Yes teacher, then the objective: worked out
+    // here from the rules, not with the solvers' own helpers.
+    const key = (input: OptimiserInput, seating: Map<string, string>): [number, number, number] => {
+      let offSeats = 0
+      let untaught = 0
+      for (const game of input.games) {
+        const seated = sortedYesPlayers(input).filter((p) => seating.get(p.id) === game.id)
+        if (seated.length === 0) continue
+        offSeats += Math.max(0, game.minPlayers - seated.length) + Math.max(0, seated.length - game.maxPlayers)
+        if (!seated.some((p) => p.ranking.some((r) => r.gameId === game.id && r.canTeach))) untaught += 1
+      }
+      return [offSeats, untaught, scoreSeating(input, seating).total]
+    }
+    let checked = 0
+    fc.assert(
+      fc.property(withSeating, ([input, indices]) => {
+        const games = sortedGames(input)
+        const seating = new Map(sortedYesPlayers(input).map((p, i) => [p.id, games[indices[i] ?? 0]?.id ?? '']))
+        const oracle = bruteForceStage1(input)
+        if (oracle.status !== 'optimal') throw new Error('every generated input has a game')
+        const oracleSeating = new Map(oracle.plan.tables.flatMap((t) => t.playerIds.map((p) => [p, t.gameId])))
+        const best = key(input, oracleSeating)
+        // Only inputs the hard rules have no plan for: the softened branch.
+        fc.pre(best[0] + best[1] > 0)
+        checked += 1
+        const mine = key(input, seating)
+        const order = mine[0] - best[0] || mine[1] - best[1] || (Math.abs(mine[2] - best[2]) < 1e-9 ? 0 : mine[2] - best[2])
+        expect(order).toBeGreaterThanOrEqual(0)
+        if (order === 0) {
+          expect(lexCompare(vectorOf(input, seating), vectorOf(input, oracleSeating))).toBeGreaterThanOrEqual(0)
+        }
+      }),
+      { numRuns: 300 },
+    )
+    expect(checked).toBeGreaterThan(50)
+  })
+
+  it('generates inputs both with and without a plan under the hard rules', () => {
+    const samples = fc.sample(anyInputArb(SOFTENED_ORACLE_SHAPE), { numRuns: 200, seed: 1 })
+    const softened = samples.filter((input) => {
+      const result = bruteForceStage1(input)
+      if (result.status !== 'optimal') return false
+      const seating = new Map(result.plan.tables.flatMap((t) => t.playerIds.map((p) => [p, t.gameId])))
+      return !isFeasibleSeating(input, seating)
+    }).length
+    expect(softened).toBeGreaterThan(40)
+    expect(samples.length - softened).toBeGreaterThan(40)
+  })
+
   it('finds the planted seating feasible, so every generated input has a plan', () => {
     fc.assert(
       fc.property(inputArb(ORACLE_SHAPE), (input) => {
@@ -86,6 +143,31 @@ stage2Contract('brute force', bruteForceSolver, bruteForceStage2Solver, {
   shape: STAGE2_ORACLE_SHAPE,
   numRuns: 60,
   compareWithOracle: false,
+})
+
+softenedContract('brute force', bruteForceSolver, bruteForceStage2Solver, {
+  shape: SOFTENED_ORACLE_SHAPE,
+  numRuns: 60,
+  compareWithOracle: false,
+})
+
+describe('stage 2 over a table already above its maximum', () => {
+  // A softened stage 1 can leave a table over its maximum. It has no room (not negative room), and
+  // the Maybe goes to the other table they ranked.
+  const input = {
+    games: [game('x', 0, 2, 2, 2), game('y', 1, 2, 2, 3)],
+    players: [yes('a', 'x*'), yes('b', 'x'), yes('c', 'x'), yes('d', 'y*'), yes('e', 'y'), maybe('m', 'x', 'y')],
+  }
+  const stage1 = {
+    tables: [
+      { gameId: 'x', playerIds: ['a', 'b', 'c'] },
+      { gameId: 'y', playerIds: ['d', 'e'] },
+    ],
+    score: { rankSum: 5, deviation: 1, unrankedSeats: 0, total: 6.5 },
+  }
+  it('seats the Maybe at the table with room', () => {
+    expect(bruteForceStage2(input, stage1)).toEqual({ tables: [{ gameId: 'y', playerIds: ['m'] }], unseated: [], rankSum: 2 })
+  })
 })
 
 describe('brute force stage 2 oracle', () => {

@@ -1,1 +1,3 @@
 @import "tailwindcss";
+/* The dev page has its own stylesheet, so its classes stay out of the app's. */
+@source not "./dev";
