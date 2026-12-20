@@ -21,6 +21,8 @@ export interface ContractOptions {
   compareWithOracle: boolean
   /** Mark every test expected-fail, for a solver that is not built yet. */
   expectFail: boolean
+  /** Per-test timeout in milliseconds, for a solver whose properties take longer than the default. */
+  timeoutMs?: number
 }
 
 const TOLERANCE = 1e-6
@@ -58,7 +60,9 @@ export function solverContract(name: string, solver: Stage1Solver, options: Cont
   const property = (check: (input: OptimiserInput) => Promise<void>) =>
     fc.assert(fc.asyncProperty(arb, check), params)
 
-  describe(`${name}: fixtures`, () => {
+  const suite = { timeout: options.timeoutMs }
+
+  describe(`${name}: fixtures`, suite, () => {
     for (const fixture of fixtures) {
       test(fixture.name, async () => {
         expectSameResult(await solver.solve(fixture.input), fixture.expected)
@@ -66,7 +70,7 @@ export function solverContract(name: string, solver: Stage1Solver, options: Cont
     }
   })
 
-  describe(`${name}: properties`, () => {
+  describe(`${name}: properties`, suite, () => {
     test('every Yes player is seated exactly once, and no Maybe in stage 1', async () => {
       await property(async (input) => {
         const seated = (await solveOptimal(solver, input)).tables.flatMap((t) => t.playerIds)
