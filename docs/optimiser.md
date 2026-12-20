@@ -91,8 +91,16 @@ The block is fixed where the pass put it, and the next block goes. k is the larg
 G^k at most a million, so every tie-break objective is an integer far inside what HiGHS holds
 exactly: 5 players a pass for 15 games, 6 passes at most for 30 players.
 
-Two shortcuts keep the passes cheap: a block already all at the earliest game needs no pass, and
-each pass starts from the previous plan (a HiGHS MIP start), which still meets every constraint.
+A block already all at the earliest game needs no pass. Two HiGHS behaviours, each pinned by a
+regression test against the oracle, shape the passes:
+
+- A pass is not given the previous plan as a MIP start: with one, HiGHS has been seen to report the
+  pass's better objective but hand back the start as its solution. After every solve, the solution
+  read back must have the objective HiGHS reports, or the solve throws rather than return a plan
+  HiGHS did not find.
+- The passes run with presolve off (the first solve keeps it): with presolve, HiGHS has been seen to
+  call a pass optimal at a worse objective than a feasible plan reaches. Without it, 6,000 generated
+  inputs matched the oracle exactly; with it, one in about 1,500 did not.
 
 ### Readings of the spec
 
@@ -245,7 +253,7 @@ in a small range. 8 Maybes follow, each ranking 3 to 8 games; they are drawn aft
 the stage 1 input does not depend on them.
 
 Measured in Node 24 on a desktop (WSL2): the first solve, which loads and compiles the WebAssembly,
-about 0.5 s; each later stage 1 solve 150 to 350 ms, of which the first (optimal total) solve is 20 to
+about 0.6 s; each later stage 1 solve 100 to 1,400 ms (seed 4 is the slow one), of which the first (optimal total) solve is 20 to
 210 ms and the tie-break passes the rest; each stage 2 solve 3 to 10 ms. On the phone it is not yet
 measured.
 

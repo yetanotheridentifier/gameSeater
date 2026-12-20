@@ -1,6 +1,57 @@
+import { describe, it } from 'vitest'
+import { bruteForceStage1 } from './bruteForce.ts'
+import { game, maybe, yes } from './fixtures.ts'
 import { createHighsSolver, createHighsStage2Solver, highsSolver, highsStage2Solver } from './highsSolver.ts'
-import { ORACLE_SHAPE, solverContract } from './solverContract.ts'
+import { expectSameResult, ORACLE_SHAPE, solverContract } from './solverContract.ts'
 import { STAGE2_ORACLE_SHAPE, stage2Contract } from './stage2Contract.ts'
+
+describe('HiGHS tie-break passes', () => {
+  // Found by the oracle property. Two plans tie at 307: the oracle's, g1{p0,p6,p8} g2{p2,p3}
+  // g0{p1,p4,p7} (ranks 6, deviation 2 at λ 0.5, 3 unranked seats: 6 + 1 + 300), and g1{p0,p8}
+  // g2{p3,p7} g0{p1,p2,p4,p6} (ranks 7, deviation 0: 7 + 0 + 300). The first solve finds the second;
+  // the one tie-break pass (8 players, 3 games) finds the first in presolve, but the solution read
+  // back after a run started from a MIP start was the start itself, so the second was returned.
+  it('returns the plan the pass found, not the start it began from', async () => {
+    const input = {
+      games: [game('g0', 1, 4, 3, 4), game('g2', 0, 2, 2, 3), game('g1', 0, 2, 2, 3)],
+      players: [
+        yes('p0', 'g1'),
+        yes('p1', 'g1*', 'g0*'),
+        yes('p2'),
+        yes('p3', 'g2*', 'g1*'),
+        yes('p4'),
+        yes('p6', 'g1*', 'g0'),
+        yes('p7'),
+        yes('p8', 'g1*', 'g0', 'g2*'),
+        maybe('p5'),
+      ],
+      weights: { deviation: 0.5, unranked: 100 },
+    }
+    expectSameResult(await highsSolver.solve(input), bruteForceStage1(input))
+  })
+
+  // Also found by the oracle property. Two plans tie at 25 (λ 3, M 10): the oracle's, g1{p1,p4,p6}
+  // g2{p0,p2,p3,p5} (rank sum 9, deviation 2, 1 unranked seat: 9 + 6 + 10), and
+  // g2{p0,p3,p5} g0{p1,p2,p4,p6} (rank sum 5, deviation 0, 2 unranked seats: 5 + 0 + 20). Games in
+  // tie-break order are g1, g2, g0, so p1 at g1 comes first. With presolve, HiGHS called p1's pass
+  // optimal at position g0 although the oracle's plan, at g1, meets every row.
+  it('finds the earliest position a pass allows, which presolve missed', async () => {
+    const input = {
+      games: [game('g2', 0, 3, 2, 4), game('g1', 0, 4, 3, 4), game('g0', 1, 4, 3, 4)],
+      players: [
+        yes('p0', 'g2'),
+        yes('p1', 'g0', 'g2', 'g1*'),
+        yes('p2', 'g0*', 'g2'),
+        yes('p3', 'g2*'),
+        yes('p4'),
+        yes('p5', 'g2'),
+        yes('p6', 'g1*'),
+      ],
+      weights: { deviation: 3, unranked: 10 },
+    }
+    expectSameResult(await highsSolver.solve(input), bruteForceStage1(input))
+  })
+})
 
 // The solver as shipped. Its properties run 100 inputs of up to 16 Yes players through HiGHS, which
 // takes a few seconds per property, hence the timeout.
