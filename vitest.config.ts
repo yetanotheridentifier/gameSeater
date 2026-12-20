@@ -17,6 +17,17 @@ export default defineConfig({
       'app',
       { test: { name: 'worker', root: './worker', environment: 'node', hookTimeout: 60_000 } },
       { test: { name: 'core', root: './packages/core', environment: 'node' } },
+      // The dev and seed scripts, which start real processes: the Worker and Vite, and Wrangler.
+      {
+        test: {
+          name: 'scripts',
+          root: './scripts',
+          include: ['*.test.ts'],
+          environment: 'node',
+          testTimeout: 120_000,
+          hookTimeout: 60_000,
+        },
+      },
     ],
   },
 })
