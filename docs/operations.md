@@ -53,7 +53,8 @@ tables; the data model's tables arrive in later migrations.
   been applied anywhere.
 - The Worker tests apply every migration to a fresh local database for each environment, so a
   migration that fails to apply fails `npm run check`.
-- Apply them locally with `npx wrangler d1 migrations apply DB --local` in `worker/`.
+- Apply them locally with `npx wrangler d1 migrations apply DB --local` in `worker/`; `npm run dev` and
+  `npm run seed` do it first.
 - The deploy applies them to the environment's remote database before deploying the Worker, so a
   deployed Worker never runs ahead of its schema. Keep each migration additive, so the Worker still
   running during the deploy keeps working; remove a column or table only in a later migration, once
@@ -61,6 +62,22 @@ tables; the data model's tables arrive in later migrations.
 - PR deploys apply a branch's migrations to the shared preview database before the PR merges. If a
   branch's migration is abandoned, the preview database keeps it: recreate that database (it holds
   only test data) rather than writing a migration to undo it.
+
+## Local development and seeding
+
+`npm run dev` (`scripts/dev.mjs`) applies the local migrations, then runs Vite on port 5173 and
+`wrangler dev` on port 8787 with the top-level (local) environment and its local D1 database, stored
+under `worker/.wrangler/`. The app calls the Worker directly at `http://localhost:8787`: the local
+`ALLOWED_ORIGINS` already lists the Vite origin, so there is no dev proxy. (The dev server sends no
+CSP; the production `connect-src` for the Worker's origin is set in `app/public/_headers` when the app
+first calls it.) `APP_PORT` and `WORKER_PORT` move the ports, but the app's origin must stay in
+`ALLOWED_ORIGINS`.
+
+`npm run seed` (`scripts/seed.mjs`) applies the migrations, then runs each `worker/seeds/*.sql` in name
+order against the local database. It is local only: it always passes `--local` to Wrangler and refuses
+every argument other than `--persist-to` and `--seeds` (so `--remote` and `--env` are errors). Seed files
+are idempotent (`CREATE ... IF NOT EXISTS`, `INSERT OR REPLACE`), so it is safe to run repeatedly.
+`0001_placeholder.sql` seeds nothing: there are no tables to fill yet.
 
 ## Setting up Cloudflare
 
