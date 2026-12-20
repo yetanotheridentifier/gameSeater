@@ -6,7 +6,7 @@
   "plugins": [],
   "categories": { "correctness": "off" },
   "env": { "builtin": true },
-  "ignorePatterns": ["**/dist", "**/dev-dist", "**/.wrangler"],
+  "ignorePatterns": ["**/dist", "**/dev-dist", "**/.wrangler", "worker/worker-configuration.d.ts"],
   "overrides": [
     {
       "files": ["**/*.{ts,tsx}"],
