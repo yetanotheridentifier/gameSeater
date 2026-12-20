@@ -174,14 +174,27 @@ Environments), apart from Worker secrets, which live on the Worker in Cloudflare
 | `TURNSTILE_SECRET_KEY` | Worker secret on `gameseater-api-preview` and `gameseater-api` (set with `wrangler secret put`, not in GitHub); `worker/.dev.vars` locally | The Turnstile widget's secret key | `worker/src/turnstile.ts` |
 | `TURNSTILE_SITE_KEY` | repository variable | The Turnstile widget's site key (public), built in as `VITE_TURNSTILE_SITE_KEY` | `app/src/turnstile.ts`, once `deploy.yml` passes it to the build |
 
-The token is an account-owned API token for the gameSeater account only, with no IP filter (GitHub's
-runners have no fixed address):
+The token is the account API token `gameSeater-deploy` (Manage Account, Account API Tokens), scoped to
+the one account, with no IP filter (GitHub's runners have no fixed address), expiring on 2027-12-20:
 
 - Workers Scripts: Edit (deploying the two Workers)
 - D1: Edit (applying migrations)
 - Cloudflare Pages: Edit (deploying the front end)
 
-The same token or two different ones can go in the two environments.
+The account also holds other projects, which these permissions reach too: see Accepted risks in
+`docs/security.md`. The same token is in both environments.
+
+To replace the value (before it expires, or if it may have leaked): Roll the token in the dashboard,
+then store the new value in both environments without echoing it or leaving a trailing newline:
+
+```sh
+read -rs T                              # paste the token, then Enter; nothing is shown
+curl -s https://api.cloudflare.com/client/v4/accounts/<account id>/tokens/verify \
+  -H "Authorization: Bearer $T"         # "status":"active"
+printf '%s' "$T" | gh secret set CLOUDFLARE_API_TOKEN --env preview --repo yetanotheridentifier/gameSeater
+printf '%s' "$T" | gh secret set CLOUDFLARE_API_TOKEN --env production --repo yetanotheridentifier/gameSeater
+unset T
+```
 
 ## Checking a deploy
 
@@ -201,10 +214,12 @@ npm run build
 npx wrangler pages dev app/dist --port 8788   # then curl -sI http://localhost:8788/
 ```
 
-The Worker deploy checks `/health` itself. By hand, with the URL from the deploy log:
+The Worker deploy checks `/health` itself. The Workers live on the account's workers.dev subdomain,
+`dmgctrl` (one per account, shared with the account's other projects): `gameseater-api.dmgctrl.workers.dev`
+and `gameseater-api-preview.dmgctrl.workers.dev`. By hand:
 
 ```sh
-curl -s https://gameseater-api.<subdomain>.workers.dev/health                 # {"ok":true}
-curl -sI -H 'Origin: https://gameseater.pages.dev' https://gameseater-api.<subdomain>.workers.dev/health
+curl -s https://gameseater-api.dmgctrl.workers.dev/health                 # {"ok":true}
+curl -sI -H 'Origin: https://gameseater.pages.dev' https://gameseater-api.dmgctrl.workers.dev/health
 # Access-Control-Allow-Origin: https://gameseater.pages.dev
 ```
