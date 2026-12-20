@@ -47,4 +47,27 @@ describe('HiGHS is lazy-loaded', () => {
     await expect(highsSolver.solve(oneTable)).rejects.toThrow('mock HiGHS')
     expect(loaded).toHaveBeenCalledTimes(1)
   })
+
+  it('stage 2 with no Maybe to seat does not load it, and with one it does', async () => {
+    const { highsStage2Solver } = await import('@gameseater/core/highs')
+    const stage1 = {
+      tables: [{ gameId: 'g', playerIds: ['a', 'b'] }],
+      score: { rankSum: 2, deviation: 0, unrankedSeats: 0, total: 2 },
+    }
+    const games = [{ id: 'g', createdAt: 0, preferredPlayers: 2, minPlayers: 2, maxPlayers: 3 }]
+    const withMaybe = (ranking: OptimiserInput['players'][number]['ranking']): OptimiserInput => ({
+      games,
+      players: [...oneTable.players, { id: 'm', attendance: 'maybe', ranking }],
+    })
+
+    // m ranked nothing, so has no seat: decided without HiGHS.
+    const unseated = await highsStage2Solver.solve(withMaybe([]), stage1)
+    expect(unseated).toEqual({ tables: [], unseated: ['m'], rankSum: 0 })
+    expect(loaded).not.toHaveBeenCalled()
+
+    // m ranked g, which has a seat left: a real stage 2 solve.
+    const seatable = withMaybe([{ gameId: 'g', rank: 1, canTeach: false }])
+    await expect(highsStage2Solver.solve(seatable, stage1)).rejects.toThrow('mock HiGHS')
+    expect(loaded).toHaveBeenCalledTimes(1)
+  })
 })

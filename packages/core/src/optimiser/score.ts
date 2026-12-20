@@ -26,6 +26,11 @@ export function sortedYesPlayers(input: OptimiserInput): OptimiserPlayer[] {
   return input.players.filter((p) => p.attendance === 'yes').sort((a, b) => compareIds(a.id, b.id))
 }
 
+/** Maybe players in tie-break order: by player id. */
+export function sortedMaybePlayers(input: OptimiserInput): OptimiserPlayer[] {
+  return input.players.filter((p) => p.attendance === 'maybe').sort((a, b) => compareIds(a.id, b.id))
+}
+
 /**
  * Scores a stage 1 seating (Yes player id to game id) under the spec objective. Counts only the
  * players in the seating, so stage 1's deviation counts Yes players alone. A seat at an unranked game

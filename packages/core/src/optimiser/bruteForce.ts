@@ -13,8 +13,17 @@
  * lexicographically first wins: the player with the smallest id gets the earliest-created game that
  * any optimal plan allows them, then the next player, and so on.
  */
-import { scoreSeating, sortedGames, sortedYesPlayers, tablesOf } from './score.ts'
-import { DEFAULT_WEIGHTS, type OptimiserInput, type Score, type Stage1Result, type Stage1Solver } from './types.ts'
+import { scoreSeating, sortedGames, sortedMaybePlayers, sortedYesPlayers, tablesOf } from './score.ts'
+import {
+  DEFAULT_WEIGHTS,
+  type MaybePlan,
+  type OptimiserInput,
+  type Plan,
+  type Score,
+  type Stage1Result,
+  type Stage1Solver,
+  type Stage2Solver,
+} from './types.ts'
 
 export const MAX_BRUTE_FORCE_PLAYERS = 8
 
@@ -80,4 +89,68 @@ export function bruteForceStage1(input: OptimiserInput): Stage1Result {
 
 export const bruteForceSolver: Stage1Solver = {
   solve: (input) => Promise.resolve(bruteForceStage1(input)),
+}
+
+export const MAX_BRUTE_FORCE_MAYBES = 6
+
+/**
+ * The brute-force reference solver for stage 2. With stage 1's plan fixed, it enumerates every way
+ * to seat the Maybes: each at a running game they ranked with a seat left, or unseated. It keeps the
+ * seating that seats the most Maybes, then the one with the least rank sum.
+ *
+ * Tie-break, as in stage 1: Maybes are taken in id order, each one's choices in tie-break game order
+ * with "unseated" last, and only a strictly better seating replaces the best so far. So among equally
+ * good seatings the lexicographically first wins: the Maybe with the smallest id gets the
+ * earliest-created game any optimal seating allows them, a seat rather than none if any optimal
+ * seating gives them one, and so on.
+ */
+export function bruteForceStage2(input: OptimiserInput, stage1: Plan): MaybePlan {
+  const maybes = sortedMaybePlayers(input)
+  if (maybes.length > MAX_BRUTE_FORCE_MAYBES) {
+    throw new Error(`brute force handles at most ${MAX_BRUTE_FORCE_MAYBES} Maybes`)
+  }
+  const games = sortedGames(input)
+  // Seats left at each game: its maximum less stage 1's players, and none at a game that does not run.
+  const room = games.map((game) => {
+    const table = stage1.tables.find((t) => t.gameId === game.id)
+    return table ? game.maxPlayers - table.playerIds.length : 0
+  })
+  // Each Maybe's choices: [game index, rank] for every running game they ranked, in game order.
+  const choices = maybes.map((m) =>
+    games.flatMap((game, g): [number, number][] => {
+      const rank = m.ranking.find((r) => r.gameId === game.id)?.rank
+      return rank !== undefined && (room[g] ?? 0) > 0 ? [[g, rank]] : []
+    }),
+  )
+  const seating = new Map<string, string>()
+  let best: { seating: Map<string, string>; seated: number; rankSum: number } | undefined
+
+  const visit = (i: number, seated: number, rankSum: number) => {
+    const maybe = maybes[i]
+    if (!maybe) {
+      const better = !best || seated > best.seated || (seated === best.seated && rankSum < best.rankSum)
+      if (better) best = { seating: new Map(seating), seated, rankSum }
+      return
+    }
+    for (const [g, rank] of choices[i] ?? []) {
+      if ((room[g] ?? 0) === 0) continue
+      room[g] = (room[g] ?? 0) - 1
+      seating.set(maybe.id, games[g]?.id ?? '')
+      visit(i + 1, seated + 1, rankSum + rank)
+      seating.delete(maybe.id)
+      room[g] = (room[g] ?? 0) + 1
+    }
+    visit(i + 1, seated, rankSum)
+  }
+  visit(0, 0, 0)
+
+  const chosen = best?.seating ?? new Map<string, string>()
+  return {
+    tables: tablesOf(input, chosen),
+    unseated: maybes.filter((m) => !chosen.has(m.id)).map((m) => m.id),
+    rankSum: best?.rankSum ?? 0,
+  }
+}
+export const bruteForceStage2Solver: Stage2Solver = {
+  solve: (input, stage1) => Promise.resolve(bruteForceStage2(input, stage1)),
 }

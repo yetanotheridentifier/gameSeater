@@ -14,7 +14,7 @@ export interface Fixture {
   expected: Stage1Result
 }
 
-function game(id: string, createdAt: number, preferred: number, min: number, max: number): OptimiserGame {
+export function game(id: string, createdAt: number, preferred: number, min: number, max: number): OptimiserGame {
   return { id, createdAt, preferredPlayers: preferred, minPlayers: min, maxPlayers: max }
 }
 
@@ -33,8 +33,8 @@ function player(id: string, attendance: 'yes' | 'maybe', games: string[]): Optim
     })),
   }
 }
-const yes = (id: string, ...games: string[]) => player(id, 'yes', games)
-const maybe = (id: string, ...games: string[]) => player(id, 'maybe', games)
+export const yes = (id: string, ...games: string[]) => player(id, 'yes', games)
+export const maybe = (id: string, ...games: string[]) => player(id, 'maybe', games)
 
 function optimal(
   tables: Record<string, string[]>,

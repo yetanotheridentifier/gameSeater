@@ -79,6 +79,13 @@ export function solverContract(name: string, solver: Stage1Solver, options: Cont
       })
     })
 
+    test('the plan and score are unchanged by adding Maybes', async () => {
+      await property(async (input) => {
+        const yesOnly = { ...input, players: input.players.filter((p) => p.attendance === 'yes') }
+        expectSameResult(await solver.solve(input), await solver.solve(yesOnly))
+      })
+    })
+
     test('every running table has a Yes player who ranked its game and can teach it', async () => {
       await property(async (input) => {
         const players = new Map(input.players.map((p) => [p.id, p]))
