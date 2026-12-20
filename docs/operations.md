@@ -79,6 +79,29 @@ every argument other than `--persist-to` and `--seeds` (so `--remote` and `--env
 are idempotent (`CREATE ... IF NOT EXISTS`, `INSERT OR REPLACE`), so it is safe to run repeatedly.
 `0001_placeholder.sql` seeds nothing: there are no tables to fill yet.
 
+## End-to-end tests
+
+`npm run e2e` runs Playwright (`playwright.config.ts`, tests in `e2e/`) in Chromium on a Pixel 7
+viewport. It builds the app and starts two servers itself: `wrangler pages dev app/dist` on port 8788,
+which applies `app/public/_headers` as Cloudflare Pages does (`vite preview` does not), and
+`wrangler dev` on port 8789 with local D1 and the migrations applied. A running `npm run dev` or
+`npm run preview` is left alone. Locally, servers already running on those ports are reused.
+
+Every test imports `test` from `e2e/fixtures.ts`, which fails any test whose page raises a
+`securitypolicyviolation` event or logs a Content Security Policy console error, so a new page test is
+covered with no setup. `e2e/csp.spec.ts` keeps that guard honest: it injects an inline script and passes
+only because the guard turned the test red. The smoke test also asserts the page is served with the
+production CSP, so the check cannot pass against a server that sends none.
+
+`npm run check` does not run e2e: it needs a browser and system libraries, and it is slower. CI runs
+`npm run e2e` as the last steps of the `check` job, so the required status check covers it. A failed run
+uploads `test-results/` (traces) as the `playwright-traces` artifact.
+
+First run on a machine: `npx playwright install chromium` downloads the browser. On WSL2 or a bare
+Linux install the browser also needs system libraries, which need root:
+`sudo npx playwright install-deps chromium` (or `npx playwright install --with-deps chromium`, which
+runs sudo itself).
+
 ## Setting up Cloudflare
 
 Done once, by the account owner, in the Cloudflare account that holds gameSeater:
