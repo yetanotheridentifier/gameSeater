@@ -48,6 +48,11 @@ The local database is a SQLite file under `worker/.wrangler/` (gitignored). To s
 - `localhost` forwarding is on by default: open http://localhost:5173 in a Windows browser. If it does
   not load, check that `localhostForwarding` is not disabled in `%UserProfile%\.wslconfig`, or use the
   WSL address from `hostname -I`.
+- If the Windows browser shows an empty response (`ERR_EMPTY_RESPONSE`) or cannot connect while the
+  same URL works inside WSL, a Windows port proxy rule may hold the port, which stops WSL forwarding
+  it. In PowerShell, `netsh interface portproxy show all` lists the rules. Remove one on 5173 or 8787
+  from an administrator PowerShell (`netsh interface portproxy delete v4tov4 listenport=5173
+  listenaddress=0.0.0.0`), then restart `npm run dev` so WSL forwards the port again.
 - Run `npm run dev` in one WSL terminal and everything else (tests, git) in another.
 
 ## Development
