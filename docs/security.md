@@ -44,6 +44,30 @@ other sites embedding the files.
 URL stays as typed and the client routes it. Pages also falls back to `index.html` for any other
 unknown path, because the build has no top-level `404.html`.
 
+## API Worker CORS
+
+The Worker grants cross-origin access only to the origins in its environment's `ALLOWED_ORIGINS` var
+in `worker/wrangler.jsonc`. Any other origin gets a response with no `Access-Control-Allow-Origin`,
+so the browser withholds it from the page.
+
+| Environment | Allowed origins |
+| --- | --- |
+| Production | `https://gameseater.pages.dev` |
+| Preview | `https://*.gameseater.pages.dev`: exactly one DNS label (letters, digits, inner dashes) before the domain, over HTTPS, with no port. Pages preview and branch-alias URLs have that shape; the bare domain, deeper subdomains and look-alike domains do not match |
+| Local | `http://localhost:5173`, `http://localhost:4173` |
+
+Preflights allow the methods `GET`, `POST`, `PUT`, `PATCH` and the request headers `Content-Type`,
+`X-Player-Id` and `X-Player-Secret`, cached for 10 minutes; requested headers outside that list are
+never echoed back. `Access-Control-Allow-Credentials` is never sent: players authenticate with
+headers, not cookies. Responses carry `Vary: Origin`. `worker/src/cors.test.ts` and
+`worker/src/index.test.ts` pin this for each environment's configuration.
+
+CORS only governs what a browser page may read. It is not access control: scripts outside a browser
+can call the API from anywhere, which is why every endpoint authorises the caller itself.
+
+The app's CSP has `connect-src 'self'` until the front end calls the API, at which point the
+production Worker's workers.dev origin is added to `connect-src` in `app/public/_headers`.
+
 ## Supply chain and secrets
 
 - **Dependabot** (`.github/dependabot.yml`) checks npm (the root lockfile covers every workspace) and
@@ -55,3 +79,9 @@ unknown path, because the build has no top-level `404.html`.
 - **Secret scanning and push protection** are on for the repository (a repository setting, not a file).
   A push containing a recognised secret is rejected.
 - GitHub Actions are pinned to commit SHAs and every workflow declares least-privilege `permissions:`.
+- The Cloudflare API token is a secret of the `preview` and `production` GitHub environments, not of
+  the repository, so only the deploy jobs can read it, and a production deploy waits for the
+  repository owner's approval. Its permissions are in `docs/operations.md`. Cloudflare scopes token
+  permissions to an account (Workers permissions can also be narrowed to named, existing Workers), so
+  a token in an account that also holds other projects can reach their Pages projects and D1
+  databases. Only an account holding nothing but gameSeater confines it fully.

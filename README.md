@@ -24,13 +24,15 @@ npm run check     # lint, typecheck and every test: the same gate CI runs
 ```
 
 CI (`.github/workflows/ci.yml`) runs `npm ci` and `npm run check` on every pull request and push to `main`.
-Deploys to Cloudflare Pages, and the secrets they need, are in [docs/operations.md](docs/operations.md).
+Deploys to Cloudflare Pages and Workers, D1 migrations, and the secrets they need, are in
+[docs/operations.md](docs/operations.md).
 
 | Script | Does |
 | --- | --- |
 | `npm test` | every workspace's tests, once (`npm run test:watch` to keep watching) |
 | `npm run lint` | oxlint over the whole repo |
-| `npm run typecheck` | `tsc -b` over every workspace |
+| `npm run typecheck` | `tsc -b` over every workspace, after checking the Worker's generated types are current |
+| `npm run types --workspace worker` | regenerates `worker/worker-configuration.d.ts` after a change to `worker/wrangler.jsonc` |
 | `npm run build` | the production app into `app/dist` |
 | `npm run preview` | serves `app/dist` at http://localhost:4173, where the app can be installed |
 | `npm run icons --workspace app` | regenerates the app icons from `app/public/icon.svg` |

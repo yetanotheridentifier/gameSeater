@@ -2,7 +2,14 @@
   "name": "@gameseater/worker",
   "private": true,
   "type": "module",
+  "scripts": {
+    "types": "wrangler types --strict-vars=false",
+    "types:check": "wrangler types --strict-vars=false --check"
+  },
   "dependencies": {
     "hono": "^5.0.2"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
   }
 }

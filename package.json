@@ -15,7 +15,7 @@
     "build": "npm run build --workspace app",
     "preview": "npm run preview --workspace app",
     "lint": "oxlint --max-warnings 0",
-    "typecheck": "tsc -b",
+    "typecheck": "npm run types:check --workspace worker && tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run lint && npm run typecheck && npm test"
