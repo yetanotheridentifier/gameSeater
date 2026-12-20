@@ -15,7 +15,16 @@ export default defineConfig({
   test: {
     projects: [
       'app',
-      { test: { name: 'worker', root: './worker', environment: 'node', hookTimeout: 60_000 } },
+      {
+        test: {
+          name: 'worker',
+          root: './worker',
+          environment: 'node',
+          hookTimeout: 60_000,
+          // Decides once per run whether the live Siteverify tests run, and flags a skip.
+          globalSetup: ['./src/liveSiteverify.globalSetup.ts'],
+        },
+      },
       { test: { name: 'core', root: './packages/core', environment: 'node' } },
       // The dev and seed scripts, which start real processes: the Worker and Vite, and Wrangler.
       {
