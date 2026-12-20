@@ -1,0 +1,18 @@
+/** Class lists for the controls every screen shares (docs/design/design-system.md, Controls). */
+
+const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
+
+/** The one primary action: full width, accent fill, headline text. */
+export const primaryButton = `flex h-touch-min w-full items-center justify-center rounded-md bg-accent text-headline text-on-accent disabled:opacity-50 ${focusRing}`
+
+/** The same shape for a destructive confirmation. */
+export const destructiveButton = `flex h-touch-min w-full items-center justify-center rounded-md bg-warning text-headline text-on-accent disabled:opacity-50 ${focusRing}`
+
+/** A text-only action in the accent colour. */
+export const textButton = `flex min-h-touch-min items-center justify-center px-2 text-body text-accent disabled:opacity-50 ${focusRing}`
+
+/** A full-width list row inside an inset group. */
+export const listRow = `flex min-h-row-height w-full items-center gap-3 px-4 py-2 text-left ${focusRing}`
+
+/** The message a failed save leaves: dark on light, light on dark. */
+export const toast = 'flex min-h-touch-min items-center rounded-md bg-ink px-4 py-1 text-callout text-bg'

@@ -94,6 +94,21 @@ describe('matrixProblems', () => {
     expect(matrixProblems([row])).toEqual(['GET /groups/:groupId is members-only but gives a non-member 403, not 404'])
   })
 
+  it('accepts a self row that refuses an anonymous caller with 401', () => {
+    const row: MatrixRow = {
+      method: 'PATCH',
+      path: '/players/:playerId',
+      access: 'self',
+      expect: { ...everyone(200), anonymous: 401 },
+    }
+    expect(matrixProblems([row])).toEqual([])
+  })
+
+  it('flags a self row that lets an anonymous caller through', () => {
+    const row: MatrixRow = { method: 'PATCH', path: '/players/:playerId', access: 'self', expect: everyone(200) }
+    expect(matrixProblems([row])).toEqual(['PATCH /players/:playerId is for the player themself but gives anonymous 200, not 401'])
+  })
+
   it('flags two rows for the same route', () => {
     expect(matrixProblems([healthRow, healthRow])).toEqual(['GET /health has more than one row'])
   })

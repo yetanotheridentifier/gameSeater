@@ -1,3 +1,24 @@
 @import "tailwindcss";
+@import "./tokens.css";
 /* The dev page has its own stylesheet, so its classes stay out of the app's. */
 @source not "./dev";
+
+/* The app shell fills the screen and never scrolls as a page (docs/design/design-system.md). */
+@layer base {
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-bg);
+    color: var(--color-ink);
+    font-family: var(--font-system);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    -webkit-text-size-adjust: 100%;
+  }
+}

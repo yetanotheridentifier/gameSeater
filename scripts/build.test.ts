@@ -12,13 +12,21 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 const appDir = new URL('../app/', import.meta.url).pathname
 const vite = new URL('../node_modules/.bin/vite', import.meta.url).pathname
 
+const PRODUCTION_API = 'https://gameseater-api.dmgctrl.workers.dev'
+const PREVIEW_API = 'https://gameseater-api-preview.dmgctrl.workers.dev'
+
 /** Text the dev page's code carries and nothing else in the app does. */
 const DEV_PAGE_MARKER = 'gameSeater optimiser dev page'
 
 function build(outDir: string, devPage: boolean): void {
   const env = { ...process.env }
   delete env.VITE_DEV_PAGE
-  if (devPage) env.VITE_DEV_PAGE = 'true'
+  delete env.VITE_API_URL
+  // As deploy.yml builds a pull request's preview: the dev page, and the preview Worker.
+  if (devPage) {
+    env.VITE_DEV_PAGE = 'true'
+    env.VITE_API_URL = PREVIEW_API
+  }
   const run = spawnSync(vite, ['build', '--outDir', outDir, '--emptyOutDir', '--logLevel', 'error'], {
     cwd: appDir,
     env,
@@ -62,6 +70,11 @@ describe('the production build', () => {
     expect(containing(production, DEV_PAGE_MARKER)).toEqual([])
   })
 
+  it('calls the production API Worker', () => {
+    expect(containing(production, PRODUCTION_API).length).toBeGreaterThan(0)
+    expect(containing(production, PREVIEW_API)).toEqual([])
+  })
+
   it('has no HiGHS: no WebAssembly and no solver chunk', () => {
     expect(files(production).filter((f) => f.endsWith('.wasm'))).toEqual([])
     expect(containing(production, 'highs.wasm')).toEqual([])
@@ -72,6 +85,10 @@ describe('the preview build', () => {
   it('has the dev page and its code', () => {
     expect(existsSync(join(preview, 'dev.html'))).toBe(true)
     expect(containing(preview, DEV_PAGE_MARKER).length).toBeGreaterThan(0)
+  })
+
+  it('calls the preview API Worker', () => {
+    expect(containing(preview, PREVIEW_API).length).toBeGreaterThan(0)
   })
 
   it('emits HiGHS as a same-origin asset', () => {

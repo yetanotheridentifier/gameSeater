@@ -21,10 +21,17 @@ export type MatrixRow = {
   path: string
   /**
    * `public`: open to every caller, so every caller expects the same status. `members`: for members
-   * of the group in the path, so a non-member gets 404, never 403.
+   * of the group in the path, so a non-member gets 404, never 403. `self`: for the player in the path
+   * acting on themself, so an anonymous caller gets 401; every identified caller fills the path with
+   * its own player ID.
    */
-  access: 'public' | 'members'
+  access: 'public' | 'members' | 'self'
   expect: Record<CallerKind, number>
+  /**
+   * What the row sends besides the caller's identity: a JSON body, and headers that replace the
+   * caller's. Made afresh for each case, so a row that creates something never collides with itself.
+   */
+  request?: (identity: CallerIdentity) => { headers?: Record<string, string>; body?: unknown }
 }
 
 /** The same status for every caller, for a public row. */
@@ -32,7 +39,24 @@ export function everyone(status: number): Record<CallerKind, number> {
   return Object.fromEntries(CALLERS.map(caller => [caller, status])) as Record<CallerKind, number>
 }
 
-export const matrix: readonly MatrixRow[] = [{ method: 'GET', path: '/health', access: 'public', expect: everyone(200) }]
+export const matrix: readonly MatrixRow[] = [
+  { method: 'GET', path: '/health', access: 'public', expect: everyone(200) },
+  {
+    // Anyone may register: the request names a new identity in its headers, whoever sends it.
+    method: 'POST',
+    path: '/players',
+    access: 'public',
+    expect: everyone(201),
+    request: () => ({ headers: identityHeaders(newIdentity()), body: { displayName: 'Matrix Player' } }),
+  },
+  {
+    method: 'PATCH',
+    path: '/players/:playerId',
+    access: 'self',
+    expect: { ...everyone(200), anonymous: 401 },
+    request: () => ({ body: { displayName: 'Renamed Player' } }),
+  },
+]
 
 /** What a caller sends: its identity headers, and the values it fills a row's path parameters with. */
 export type CallerIdentity = { headers: Record<string, string>; params: Record<string, string> }
@@ -42,25 +66,42 @@ export type CallerContext = { fetch: TestHarness['fetch'] }
 
 export type CallerSetup = (context: CallerContext) => Promise<CallerIdentity>
 
+/** A player ID and 128-bit device secret, made the way the app makes them. */
+function newIdentity(): { id: string; secret: string } {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return { id: crypto.randomUUID(), secret: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('') }
+}
+
+function identityHeaders({ id, secret }: { id: string; secret: string }): Record<string, string> {
+  return { 'X-Player-Id': id, 'X-Player-Secret': secret }
+}
+
 /**
- * An identity the server has never issued: a well-formed player ID and secret. It stands in for every
- * identified caller until players, groups and roles exist, which is enough for public rows, where the
- * caller's identity must make no difference. Each identified caller's setup is replaced by a real
- * fixture (a registered player with the right relation to a group) as those endpoints arrive.
+ * A newly registered player, who fills `:playerId` with their own ID. Until groups and roles exist,
+ * every identified caller is one of these: a member, organiser, admin or removed member is also just
+ * a registered player for now. Each setup gains its relation to a group as those endpoints arrive.
  */
-async function unknownPlayer(): Promise<CallerIdentity> {
-  const secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0'))
-  return { headers: { 'X-Player-Id': crypto.randomUUID(), 'X-Player-Secret': secret.join('') }, params: {} }
+async function registeredPlayer({ fetch }: CallerContext): Promise<CallerIdentity> {
+  const identity = newIdentity()
+  const headers = identityHeaders(identity)
+  const response = await fetch('/players', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ displayName: 'Matrix Caller' }),
+  })
+  if (response.status !== 201) throw new Error(`registering a matrix caller gave ${response.status}`)
+  return { headers, params: { playerId: identity.id } }
 }
 
 /** How each kind of caller is set up, afresh for every case the matrix runs. */
 export const callerSetups: Record<CallerKind, CallerSetup> = {
-  anonymous: async () => ({ headers: {}, params: {} }),
-  nonMember: unknownPlayer,
-  member: unknownPlayer,
-  organiser: unknownPlayer,
-  admin: unknownPlayer,
-  removedMember: unknownPlayer,
+  // No identity, and a player ID no one has registered for any `:playerId` in the path.
+  anonymous: async () => ({ headers: {}, params: { playerId: crypto.randomUUID() } }),
+  nonMember: registeredPlayer,
+  member: registeredPlayer,
+  organiser: registeredPlayer,
+  admin: registeredPlayer,
+  removedMember: registeredPlayer,
 }
 
 /** A route as `inspectRoutes` from `hono/dev` reports it. */
@@ -101,6 +142,9 @@ export function matrixProblems(rows: readonly MatrixRow[]): string[] {
     }
     if (row.access === 'members' && row.expect.nonMember !== 404) {
       problems.push(`${name} is members-only but gives a non-member ${row.expect.nonMember}, not 404`)
+    }
+    if (row.access === 'self' && row.expect.anonymous !== 401) {
+      problems.push(`${name} is for the player themself but gives anonymous ${row.expect.anonymous}, not 401`)
     }
   }
   return problems

@@ -1,0 +1,76 @@
+/*
+ * The design tokens of docs/design/tokens.json as Tailwind theme variables, so `bg-surface`,
+ * `text-ink`, `text-body`, `rounded-md`, `h-touch-min` and the rest come from the design system.
+ * tokens.test.ts holds every value here to the JSON. Dark values follow the phone's setting.
+ */
+@theme {
+  --color-bg: #F2F2F7;
+  --color-surface: #FFFFFF;
+  --color-surface-raised: #FFFFFF;
+  --color-ink: #1C1C1E;
+  --color-ink-muted: #5C5C66;
+  --color-separator: #D1D1D6;
+  --color-control-border: #8E8E93;
+  --color-accent: #0072B2;
+  --color-on-accent: #FFFFFF;
+  --color-highlight: #EAF4FB;
+  --color-maybe: #8A5A00;
+  --color-maybe-tint: #FDF0D5;
+  --color-warning: #B04E00;
+  --color-focus: #0072B2;
+
+  --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, "Segoe UI", system-ui, sans-serif;
+
+  --text-large-title: 28px;
+  --text-large-title--line-height: 34px;
+  --text-large-title--font-weight: 700;
+  --text-title: 20px;
+  --text-title--line-height: 25px;
+  --text-title--font-weight: 600;
+  --text-headline: 17px;
+  --text-headline--line-height: 22px;
+  --text-headline--font-weight: 600;
+  --text-body: 17px;
+  --text-body--line-height: 22px;
+  --text-body--font-weight: 400;
+  --text-callout: 15px;
+  --text-callout--line-height: 20px;
+  --text-callout--font-weight: 400;
+  --text-footnote: 13px;
+  --text-footnote--line-height: 18px;
+  --text-footnote--font-weight: 400;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-caption--font-weight: 500;
+
+  /* The 4px grid: p-4 is space-4 (16px), gap-6 is space-6 (24px). */
+  --spacing: 4px;
+  --spacing-touch-min: 48px;
+  --spacing-row-height: 56px;
+  --spacing-header-height: 52px;
+  --spacing-tabbar-height: 56px;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #000000;
+    --color-surface: #1C1C1E;
+    --color-surface-raised: #2C2C2E;
+    --color-ink: #F2F2F7;
+    --color-ink-muted: #A1A1AA;
+    --color-separator: #38383A;
+    --color-control-border: #8E8E93;
+    --color-accent: #56B4E9;
+    --color-on-accent: #000000;
+    --color-highlight: #0E2A3B;
+    --color-maybe: #E69F00;
+    --color-maybe-tint: #3A2A05;
+    --color-warning: #FF8A4C;
+    --color-focus: #56B4E9;
+  }
+}

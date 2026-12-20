@@ -27,8 +27,8 @@ You need Git and Node 24 (`.nvmrc`). Nothing else: no Cloudflare account or logi
    http://localhost:5173 and the API Worker (`wrangler dev`, local environment, local D1) at
    http://localhost:8787. `curl http://localhost:8787/health` answers `{"ok":true}`. Ctrl+C stops both.
 5. **Seed data.** `npm run seed` loads `worker/seeds/*.sql` into the local database (migrations first).
-   It only ever touches the local database and is safe to run again. There are no tables yet, so
-   the one seed file is a placeholder.
+   It only ever touches the local database and is safe to run again. It loads twelve dev players
+   with test secrets (see [docs/operations.md](docs/operations.md)).
 6. **Check.** `npm run check` runs lint, typecheck and every test: the gate CI runs. Four Turnstile tests
    call the real Siteverify at `challenges.cloudflare.com` with Cloudflare's test secrets. They are
    optional: when Cloudflare cannot be reached or answers with a server error they are skipped, and

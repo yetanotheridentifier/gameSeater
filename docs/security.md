@@ -27,7 +27,7 @@ The Content-Security-Policy:
 | `script-src` | `'self' 'wasm-unsafe-eval'` | No inline script, `eval` or third-party script. The service worker is registered from the external `registerSW.js`, and the build emits no inline script. `'wasm-unsafe-eval'`: see below |
 | `style-src` | `'self'` | The build emits one stylesheet and no inline `<style>` or `style=""`. React's `style` prop sets styles through the DOM, which the CSP allows |
 | `img-src`, `font-src`, `manifest-src`, `worker-src` | `'self'` | Icons, the web manifest, the service worker (and later the optimiser's Web Worker) |
-| `connect-src` | `'self'` | The service worker's precache. The API Worker's origin is added here when it exists |
+| `connect-src` | `'self'`, `https://gameseater-api.dmgctrl.workers.dev`, `https://gameseater-api-preview.dmgctrl.workers.dev` | The service worker's precache, and the two API Workers. One `_headers` serves production and previews alike, so both Worker origins are listed; the production build calls only the production Worker and previews only the preview one (`scripts/build.test.ts`), and each Worker's CORS refuses the other's sites |
 | `frame-ancestors` | `'none'` | The app cannot be framed (clickjacking) |
 | `object-src`, `base-uri`, `form-action` | `'none'` | No plugins, no `<base>` rewriting, no form posts: forms are handled in script |
 
@@ -46,9 +46,9 @@ The optimiser dev page (`/dev`, docs/operations.md) is built into pull request p
 production, and validates what is pasted into it with the core input schema (length, count and
 character caps) before solving. It renders text through React only.
 
-Known additions to come, each a deliberate widening with its own review: the API Worker's origin in
-`connect-src`; and Turnstile's `https://challenges.cloudflare.com` in `script-src` and `frame-src`, the
-one third-party script the spec allows.
+One known addition to come, a deliberate widening with its own review: Turnstile's
+`https://challenges.cloudflare.com` in `script-src` and `frame-src`, the one third-party script the
+spec allows.
 
 Pages also adds `Access-Control-Allow-Origin: *` to static assets. It is left in place: everything
 served is public, no response carries credentials, and `Cross-Origin-Resource-Policy` still stops
@@ -79,8 +79,36 @@ headers, not cookies. Responses carry `Vary: Origin`. `worker/src/cors.test.ts` 
 CORS only governs what a browser page may read. It is not access control: scripts outside a browser
 can call the API from anywhere, which is why every endpoint authorises the caller itself.
 
-The app's CSP has `connect-src 'self'` until the front end calls the API, at which point the
-production Worker's workers.dev origin is added to `connect-src` in `app/public/_headers`.
+The app's CSP lets the page connect to the two Workers' workers.dev origins and nothing else (see the
+CSP table above).
+
+## Player identity and the device secret
+
+How identity works is in `architecture.md`. The controls:
+
+| Control | As built | Pinned by |
+| --- | --- | --- |
+| 128-bit secret made on the device | 16 bytes from `crypto.getRandomValues`, as 32 lower-case hex digits; the server refuses any other shape | `app/src/player.test.ts`, `packages/core/src/identity.test.ts` |
+| Server stores only a hash | SHA-256 of the secret, 64 hex digits, in `players.secret_hash`; the secret is in no column | `worker/src/players.test.ts` |
+| Constant-time comparison | the presented secret's digest against the stored one with `crypto.subtle.timingSafeEqual`; an unknown ID is compared against a dummy digest, so it does the same work | `worker/src/identity.ts` |
+| Secret only in a header | every request sends it in `X-Player-Secret`, registration included: never a URL, body or cookie; requests omit credentials and the referrer | `app/src/api.test.ts`, `e2e/onboarding.spec.ts` |
+| Never echoed | no response body or header carries the secret or its hash, on success or failure | `worker/src/players.test.ts` (every request) |
+| Never logged | the Worker logs nothing about a request but, on an unhandled error, its method, route pattern and error name; `wrangler.jsonc` enables no Workers Logs, Logpush or Tail Workers | `worker/src/players.test.ts` (reads the runtime's logs after every request, a failing one included), `worker/src/index.test.ts` |
+| Deleted players are gone | Delete me erases the name and the hash; the ID then gets 401 everywhere and cannot be registered again | `worker/src/players.test.ts` |
+| Same answer for every failure | unknown ID, deleted player, wrong secret and malformed headers all get 401; acting on another player's ID gets 404 | `worker/src/players.test.ts`, the matrix |
+
+**Why a fast hash is enough.** Slow password hashes (bcrypt, scrypt, Argon2) exist because passwords
+are guessable: they make each guess against a stolen hash expensive. The device secret is not chosen
+by a person; it is 128 uniformly random bits, so a stolen `secret_hash` would take about 2^128
+SHA-256 evaluations to reverse, far beyond any attacker, whatever the hash costs. A slow hash would
+add CPU time to every authenticated request (the Workers free plan allows 10 ms of CPU per request)
+and protect nothing. SHA-256 comes from Web Crypto, so it adds no dependency. This holds only while
+the secret stays random: anything a person chooses, such as recovery codes if they were ever made
+memorable, would need a slow hash.
+
+The secret lives in the device's localStorage, readable by any script on the page; the strict CSP
+and the absence of raw HTML and third-party scripts are what keep other script off the page. Someone
+with the unlocked phone acts as that player (an accepted risk in `requirements.md`).
 
 ## Authorisation matrix
 
@@ -103,19 +131,31 @@ and removed member. The type requires a status for every caller, so a row cannot
 
 Both run in `npm run check`, so CI's `check` job fails on a missing row.
 
-No players, groups or roles exist yet, so every identified caller presents a well-formed player ID
-and secret the server never issued. That is enough for public rows, where identity must make no
-difference; each identified caller's setup becomes a real fixture as those endpoints arrive.
+A row's access is `public` (every caller expects the same status), `members` (a non-member gets 404)
+or `self` (the player acting on themself: each identified caller fills the path's `:playerId` with its
+own ID, and an anonymous caller gets 401). A row can also say what it sends besides the caller's
+identity (`request`): a JSON body, and headers that replace the caller's, made afresh for each case.
+
+The anonymous caller sends no identity headers. Every identified caller is a player registered
+through `POST /players` for that case. Groups and roles do not exist yet, so the non-member, member,
+organiser, admin and removed member are all plain registered players for now; each gains its relation
+to a group as the group endpoints arrive.
 
 | Endpoint | Access | Anonymous | Non-member | Member | Organiser | Admin | Removed member |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `GET /health` | public | 200 | 200 | 200 | 200 | 200 | 200 |
+| `POST /players` (a new identity in the headers) | public | 201 | 201 | 201 | 201 | 201 | 201 |
+| `PATCH /players/:playerId` (own ID, rename) | self | 401 | 200 | 200 | 200 | 200 | 200 |
+
+`worker/src/players.test.ts` covers what the matrix cannot: another player's ID gets 404, a wrong
+secret 401, a deleted player 401, and an ID registered with another secret 409.
 
 ## Turnstile
 
 `verifyTurnstile` in `worker/src/turnstile.ts` checks a Turnstile token with Cloudflare's Siteverify,
 using the Worker secret `TURNSTILE_SECRET_KEY` and, when known, the visitor's IP. The spec puts the
-check on player and group creation; no endpoint calls it yet. It fails closed, and
+check on player and group creation; no endpoint calls it yet, so `POST /players` is open to scripts
+until it does (its place is marked in `worker/src/players.ts`). It fails closed, and
 `worker/src/turnstile.test.ts` pins each case:
 
 | Case | Result |

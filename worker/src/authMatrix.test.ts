@@ -24,9 +24,15 @@ describe('authorisation matrix', () => {
 
   it.each(cases)('$row.method $row.path as $caller gives $status', async ({ row, caller, status }) => {
     const identity = await callerSetups[caller]({ fetch: server.fetch.bind(server) })
+    const extra = row.request?.(identity) ?? {}
     const response = await server.fetch(fillPath(row.path, identity.params), {
       method: row.method,
-      headers: identity.headers,
+      headers: {
+        ...identity.headers,
+        ...extra.headers,
+        ...(extra.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: extra.body === undefined ? undefined : JSON.stringify(extra.body),
     })
     expect(response.status).toBe(status)
   })
