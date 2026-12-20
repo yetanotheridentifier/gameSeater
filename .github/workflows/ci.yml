@@ -27,6 +27,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+        env:
+          TURNSTILE_LIVE: skip
       # The end-to-end layer: the built app with the production headers, the local Worker and D1, and
       # the CSP guard, in Chromium on a mobile viewport. It is a step of `check` so the required status
       # check covers it. The browser is cached by Playwright version; system libraries are always
