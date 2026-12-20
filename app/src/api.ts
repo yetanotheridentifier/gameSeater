@@ -2,7 +2,17 @@
  * The client's calls to the API Worker. Every call names the player in the `X-Player-Id` and
  * `X-Player-Secret` headers: the secret never goes in a URL, a body or a cookie (api.test.ts).
  */
-import { playerViewSchema, type PlayerView } from '@gameseater/core'
+import {
+  groupDetailSchema,
+  groupListSchema,
+  groupWithCodeSchema,
+  invitePreviewSchema,
+  playerViewSchema,
+  type CreateGroupBody,
+  type InviteBody,
+  type PlayerView,
+  type UpdateGroupBody,
+} from '@gameseater/core'
 
 /** The deployed Workers (docs/operations.md). Not secret: the CSP's connect-src names both. */
 export const PRODUCTION_API_URL = 'https://gameseater-api.dmgctrl.workers.dev'
@@ -78,19 +88,18 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
   async function send(
     method: string,
     path: string,
-    credentials: Credentials,
+    credentials: Credentials | null,
     body: unknown,
     extraHeaders: Record<string, string> = {},
   ): Promise<Response> {
     const response = await fetcher(`${baseUrl}${path}`, {
       method,
       headers: {
-        'Content-Type': 'application/json',
-        'X-Player-Id': credentials.id,
-        'X-Player-Secret': credentials.secret,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(credentials ? { 'X-Player-Id': credentials.id, 'X-Player-Secret': credentials.secret } : {}),
         ...extraHeaders,
       },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
       cache: 'no-store',
@@ -105,7 +114,17 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
     return parsed.data
   }
 
+  /** The answer's JSON, checked against a shared schema: anything else is an error. */
+  async function parsed<T>(response: Response, schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }): Promise<T> {
+    const result = schema.safeParse(await response.json().catch(() => undefined))
+    if (!result.success) throw new ApiError(response.status)
+    return result.data
+  }
+
   const playerPath = (credentials: Credentials) => `/players/${encodeURIComponent(credentials.id)}`
+  const groupPath = (groupId: string) => `/groups/${encodeURIComponent(groupId)}`
+  const updateGroup = async (credentials: Credentials, groupId: string, change: UpdateGroupBody) =>
+    parsed(await send('PATCH', groupPath(groupId), credentials, change), groupDetailSchema)
 
   return {
     /**
@@ -118,6 +137,36 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
       player(await send('PATCH', playerPath(credentials), credentials, { displayName })),
     deletePlayer: async (credentials: Credentials): Promise<void> => {
       await send('PATCH', playerPath(credentials), credentials, { delete: true })
+    },
+
+    /** The player's groups (S12). */
+    listGroups: async (credentials: Credentials) =>
+      parsed(await send('GET', '/groups', credentials, undefined), groupListSchema),
+    getGroup: async (credentials: Credentials, groupId: string) =>
+      parsed(await send('GET', groupPath(groupId), credentials, undefined), groupDetailSchema),
+    /** Creates a group with an owner-issued creation code (S14); answers its first join code. */
+    createGroup: async (credentials: Credentials, group: CreateGroupBody, turnstileToken: string) =>
+      parsed(
+        await send('POST', '/groups', credentials, group, { 'X-Turnstile-Token': turnstileToken }),
+        groupWithCodeSchema,
+      ),
+    /**
+     * What an invite link shows (S4), with or without an identity: the code goes in the body, never
+     * a URL. Fails with 404 for a wrong, old or unknown code.
+     */
+    previewInvite: async (invite: InviteBody) =>
+      parsed(await send('POST', '/groups/invite', null, invite), invitePreviewSchema),
+    joinGroup: async (credentials: Credentials, invite: InviteBody) =>
+      parsed(await send('POST', '/groups/join', credentials, invite), groupDetailSchema),
+    /** A new join code for the group: every older link stops working. Admins only. */
+    rotateInvite: async (credentials: Credentials, groupId: string) =>
+      parsed(await send('PATCH', groupPath(groupId), credentials, { rotateCode: true }), groupWithCodeSchema),
+    removeMember: async (credentials: Credentials, groupId: string, playerId: string) =>
+      updateGroup(credentials, groupId, { removeMember: playerId }),
+    makeAdmin: async (credentials: Credentials, groupId: string, playerId: string) =>
+      updateGroup(credentials, groupId, { makeAdmin: playerId }),
+    leaveGroup: async (credentials: Credentials, groupId: string): Promise<void> => {
+      await send('POST', `${groupPath(groupId)}/leave`, credentials, undefined)
     },
   }
 }

@@ -87,6 +87,7 @@ export const groupSummarySchema = z.strictObject({
   role: roleSchema,
 })
 export type GroupSummary = z.infer<typeof groupSummarySchema>
+export const groupListSchema = z.array(groupSummarySchema)
 
 /** What an invite link shows before joining (S4, and the duplicate-name check on S1). */
 export const invitePreviewSchema = z.strictObject({

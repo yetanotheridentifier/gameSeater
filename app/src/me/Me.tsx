@@ -4,7 +4,7 @@ import type { Api } from '../api.ts'
 import { ChevronRight, Trash } from '../icons.tsx'
 import NameField from '../onboarding/NameField.tsx'
 import type { StoredPlayer } from '../player.ts'
-import { destructiveButton, listRow, textButton, toast } from '../ui.ts'
+import { destructiveButton, listRow, scrim, textButton, toast } from '../ui.ts'
 
 type Props = {
   player: StoredPlayer
@@ -63,8 +63,6 @@ export default function Me({ player, api, onRenamed, onDeleted }: Props) {
     </>
   )
 }
-
-const scrim = 'fixed inset-0 bg-black/40'
 
 function RenameSheet({
   current,

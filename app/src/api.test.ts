@@ -106,6 +106,57 @@ describe('the API client', () => {
   })
 })
 
+describe('the group calls', () => {
+  const groupId = '00000000-0000-4000-8000-000000000101'
+  const code = 'seedthursdaygame'
+
+  it('preview an invite with the code in the body only, and no identity', async () => {
+    const { calls, api } = recorder(200, { id: groupId, name: 'Thursday Games', memberNames: ['Jim B'] })
+    expect(await api.previewInvite({ groupId, code })).toEqual({
+      id: groupId,
+      name: 'Thursday Games',
+      memberNames: ['Jim B'],
+    })
+    const [call] = calls
+    expect(call?.url).toBe(`${BASE}/groups/invite`)
+    expect(call?.init.method).toBe('POST')
+    expect(headerOf(call!, 'X-Player-Id')).toBeNull()
+    expect(headerOf(call!, 'X-Player-Secret')).toBeNull()
+    expect(JSON.parse(String(call?.init.body))).toEqual({ groupId, code })
+  })
+
+  it('join with the code in the body, never the URL', async () => {
+    const detail = { id: groupId, name: 'Thursday Games', role: 'member', codeIssuedAt: '2026-12-01T00:00:00.000Z', members: [] }
+    const { calls, api } = recorder(200, detail)
+    expect(await api.joinGroup(me, { groupId, code })).toEqual(detail)
+    const [call] = calls
+    expect(call?.url).toBe(`${BASE}/groups/join`)
+    expect(call?.url).not.toContain(code)
+    expect(JSON.parse(String(call?.init.body))).toEqual({ groupId, code })
+    expectSecretOnlyInItsHeader(call!)
+  })
+
+  it('create a group with the Turnstile token in its header', async () => {
+    const group = { id: groupId, name: 'Thursday Games', role: 'admin', codeIssuedAt: 'now', members: [] }
+    const { calls, api } = recorder(201, { group, joinCode: code })
+    const body = { id: groupId, name: 'Thursday Games', creationCode: 'abcdefgh234567ab' }
+    expect(await api.createGroup(me, body, 'token')).toEqual({ group, joinCode: code })
+    const [call] = calls
+    expect(headerOf(call!, 'X-Turnstile-Token')).toBe('token')
+    expect(JSON.parse(String(call?.init.body))).toEqual(body)
+  })
+
+  it('read and leave with no body', async () => {
+    const { calls, api } = recorder(204)
+    await api.leaveGroup(me, groupId)
+    const [call] = calls
+    expect(call?.url).toBe(`${BASE}/groups/${groupId}/leave`)
+    expect(call?.init.method).toBe('POST')
+    expect(call?.init.body).toBeUndefined()
+    expectSecretOnlyInItsHeader(call!)
+  })
+})
+
 describe('watchDailyLimit', () => {
   it('tells the app when any call meets the daily limit, and still fails the call', async () => {
     const { api } = recorder(503, { error: 'daily-limit' })
