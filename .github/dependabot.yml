@@ -1,0 +1,37 @@
+version: 2
+
+updates:
+  # One lockfile at the root covers every npm workspace (app, worker, packages/core).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # Mirrors the local npm `min-release-age=7` supply-chain cooldown: a release must be
+    # 7 days old before Dependabot proposes it.
+    cooldown:
+      default-days: 7
+    groups:
+      # One weekly PR for all minor and patch bumps. Major bumps are left out of the
+      # group so each opens its own PR and is reviewed on its own.
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
