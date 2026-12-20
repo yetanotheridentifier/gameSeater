@@ -32,6 +32,7 @@ playwright/.cache/
 # Secrets: Wrangler local secrets and dotenv files
 .dev.vars
 .dev.vars.*
+!.dev.vars.example
 .env
 .env.*
 !.env.example

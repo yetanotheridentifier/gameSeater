@@ -73,16 +73,61 @@ Done once, by the account owner, in the Cloudflare account that holds gameSeater
 2. Create the Pages project `gameseater` (direct upload, production branch `main`).
 3. Create the API token and set the secret and variable below.
 4. Merge, or re-run the latest deploy on `main`, and approve the `production` deployment.
+5. Create the Turnstile widget (see below).
+
+## Turnstile
+
+Player and group creation are protected by Cloudflare Turnstile (free). One widget, in Managed mode,
+covers both deployed environments: its one hostname, `gameseater.pages.dev`, also authorises every
+subdomain, so Pages previews are covered (the hostname field takes no wildcards). Local development
+uses the test keys, so `localhost` is not added. Its site key is public; its secret key is a Worker secret.
+
+Done once, by the account owner:
+
+1. In the Cloudflare dashboard, Turnstile, Add widget: name `gameSeater`, hostname
+   `gameseater.pages.dev`, mode Managed, no pre-clearance. Note the site key and secret key.
+2. Set the secret on both Workers, typing it at the prompt (never on the command line), in `worker/`:
+   `npx wrangler secret put TURNSTILE_SECRET_KEY --env preview`, then the same with
+   `--env production`. Check with `npx wrangler secret list --env <env>` (names only).
+3. Set the site key as the repository variable `TURNSTILE_SITE_KEY` (Settings, Secrets and
+   variables, Actions, Variables). The production build reads it as `VITE_TURNSTILE_SITE_KEY`.
+
+Locally and in CI, Cloudflare's published test keys are used
+(https://developers.cloudflare.com/turnstile/troubleshooting/testing/). Test secrets accept only the
+dummy token that test site keys produce, and real secrets refuse that token, so test keys cannot get
+past a deployed Worker.
+
+| Key | Value | Where |
+| --- | --- | --- |
+| Site key, always passes | `1x00000000000000000000AA` | the app's default outside a production build (`app/src/turnstile.ts`) |
+| Secret, always passes | `1x0000000000000000000000000000000AA` | `worker/.dev.vars.example`; Worker tests |
+| Secret, always fails | `2x0000000000000000000000000000000AA` | Worker tests |
+| Secret, token already spent | `3x0000000000000000000000000000000AA` | Worker tests |
+
+`worker/src/turnstile.test.ts` calls the real Siteverify with the test secrets, so `npm run check`
+(locally and in CI) needs network access to `challenges.cloudflare.com`; no secret is involved.
+
+The Worker reads the secret as `env.TURNSTILE_SECRET_KEY`. `worker/wrangler.jsonc` names it in
+`secrets.required` at the top level (local runs and tests), which keeps the generated types the same
+with or without a local `.dev.vars`. It is not yet named in `preview` and `production`, because there
+`wrangler deploy` refuses to run until a required secret is set on the Worker: it joins them with the
+first endpoint that checks a token, once the secret is set.
+
+A production build with no `VITE_TURNSTILE_SITE_KEY` has no site key at all rather than the test key.
+The widget is not yet on any page, and `deploy.yml` does not yet pass the variable to the build: both
+arrive with the first screen that shows the widget.
 
 ## Secrets and variables
 
 Names only; the values live in GitHub (Settings, Secrets and variables, Actions, and Settings,
-Environments).
+Environments), apart from Worker secrets, which live on the Worker in Cloudflare.
 
 | Name | Kind | Holds | Used by |
 | --- | --- | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | secret in the `preview` and `production` environments | A Cloudflare API token, permissions below | `deploy.yml` |
 | `CLOUDFLARE_ACCOUNT_ID` | repository variable | The Cloudflare account ID (not secret); setting it switches the deploy jobs on | `deploy.yml` |
+| `TURNSTILE_SECRET_KEY` | Worker secret on `gameseater-api-preview` and `gameseater-api` (set with `wrangler secret put`, not in GitHub); `worker/.dev.vars` locally | The Turnstile widget's secret key | `worker/src/turnstile.ts` |
+| `TURNSTILE_SITE_KEY` | repository variable | The Turnstile widget's site key (public), built in as `VITE_TURNSTILE_SITE_KEY` | `app/src/turnstile.ts`, once `deploy.yml` passes it to the build |
 
 The token is an account-owned API token for the gameSeater account only, with no IP filter (GitHub's
 runners have no fixed address):

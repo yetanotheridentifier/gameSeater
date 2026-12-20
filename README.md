@@ -23,6 +23,10 @@ npm run dev       # the app at http://localhost:5173
 npm run check     # lint, typecheck and every test: the same gate CI runs
 ```
 
+For the API Worker locally, copy `worker/.dev.vars.example` to `worker/.dev.vars`: it holds only
+Cloudflare's Turnstile test secret. `npm run check` needs network access to
+`challenges.cloudflare.com`, where the Turnstile tests call Siteverify with the test secrets.
+
 CI (`.github/workflows/ci.yml`) runs `npm ci` and `npm run check` on every pull request and push to `main`.
 Deploys to Cloudflare Pages and Workers, D1 migrations, and the secrets they need, are in
 [docs/operations.md](docs/operations.md).

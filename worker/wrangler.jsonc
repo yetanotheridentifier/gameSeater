@@ -16,6 +16,14 @@
     // The Vite dev server and `npm run preview`.
     "ALLOWED_ORIGINS": ["http://localhost:5173", "http://localhost:4173"],
   },
+  // Secrets come from `.dev.vars` locally (copy `.dev.vars.example`, which holds Cloudflare's
+  // always-passes Turnstile test secret). Naming them here fixes the generated types, so a local
+  // `.dev.vars` cannot make them differ from CI's. Not yet named in `preview` and `production`:
+  // there `wrangler deploy` refuses to run until each one is set on the Worker, so they join those
+  // environments with the first endpoint that reads them. See docs/operations.md.
+  "secrets": {
+    "required": ["TURNSTILE_SECRET_KEY"],
+  },
   "d1_databases": [
     {
       "binding": "DB",
