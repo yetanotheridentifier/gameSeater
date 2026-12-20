@@ -8,26 +8,30 @@ built, the readings taken where the spec leaves a detail open, and how it is tes
 
 | File | Contents |
 | --- | --- |
-| `types.ts` | Input (`OptimiserInput`: players, games, weights), output (`Plan`, `Score`, `Stage1Result`), `DEFAULT_WEIGHTS` and the `Stage1Solver` interface |
+| `types.ts` | Input (`OptimiserInput`: players, games, weights), output (`Plan`, `Score`, `Stage1Result`, `MaybePlan`, `TwoStageResult`), `DEFAULT_WEIGHTS` and the `Stage1Solver` and `Stage2Solver` interfaces |
 | `score.ts` | The objective for a given seating (`scoreSeating`) and the tie-break order of games and players |
-| `bruteForce.ts` | The brute-force reference solver for stage 1, the oracle the real solver is tested against |
-| `highsSolver.ts` | The stage 1 solver: the integer linear programme, solved exactly by HiGHS |
-| `fixtures.ts` | Hand-built inputs with hand-computed optimal plans, the arithmetic beside each |
+| `twoStage.ts` | `solveTwoStage`: stage 1, then stage 2 over its plan, with any pair of solvers |
+| `bruteForce.ts` | The brute-force reference solvers for stages 1 and 2, the oracles the real solvers are tested against |
+| `highsSolver.ts` | The stage 1 and stage 2 solvers: integer linear programmes, solved exactly by HiGHS |
+| `fixtures.ts`, `stage2Fixtures.ts` | Hand-built inputs with hand-computed optimal plans and Maybe seatings, the arithmetic beside each |
 | `arbitraries.ts` | fast-check generators of feasible inputs |
-| `benchmarkInput.ts` | The seeded 30 players x 15 games input the performance test solves |
-| `solverContract.ts` | The fixture and property tests every stage 1 solver must pass |
+| `benchmarkInput.ts` | The seeded 30 players x 15 games input, plus 8 Maybes, that the performance test solves |
+| `solverContract.ts`, `stage2Contract.ts` | The fixture and property tests every stage 1 and every stage 2 solver must pass |
 
-Stage 2 (seating Maybes) and the softened re-run when no plan exists are not built yet.
+The softened re-run when no plan exists is not built yet.
 
 ## Loading HiGHS
 
-HiGHS is about 4 MB of WebAssembly, and the spec loads it on the planning screen only. The solver is
-not exported from the core entry (`@gameseater/core`); it has its own entry, `@gameseater/core/highs`,
-for the app to reach with a dynamic `import()` from its Web Worker. Even that entry loads nothing on
-import: the first solve loads `highs` with a dynamic `import()` and keeps the runtime for later solves
-(a failed load is not kept, so the next solve tries again). The package's loader fetches `highs.wasm`
+HiGHS is about 4 MB of WebAssembly, and the spec loads it on the planning screen only. Neither
+solver is exported from the core entry (`@gameseater/core`); both have their own entry,
+`@gameseater/core/highs` (`highsSolver` and `highsStage2Solver`), for the app to reach with a dynamic
+`import()` from its Web Worker. Even that entry loads nothing on import: the first solve of either
+stage loads `highs` with a dynamic `import()` and keeps the runtime for later solves (a failed load is
+not kept, so the next solve tries again). A stage 2 solve with no Maybe who has a seat to take
+decides that without loading HiGHS. The package's loader fetches `highs.wasm`
 from beside its own module, so the app's bundler has to emit it as an asset. `lazyLoad.test.ts`
-checks that importing either entry does not load `highs`, and that the first solve does.
+checks that importing either entry does not load `highs`, that the first solve does, and that stage 2
+loads it only when there is a Maybe to seat.
 
 ## Input
 
@@ -105,6 +109,58 @@ a change to any of them changes expected scores.
 - **A teacher must be a Yes player** (T_g, FR-TP-5): a Maybe who can teach does not count.
 - **No plan is reported as infeasible** for now. The softened re-run with warnings is a later step.
 
+## Stage 2 model
+
+With stage 1's plan fixed, stage 2 seats Maybes. A Maybe may sit only at a game that runs in stage 1
+and that they ranked, and a table takes Maybes only up to its maximum, counting the Yes players
+already there: room_g = max_g − (Yes players at g), and 0 at a game that does not run. Among the
+seatings that allow, stage 2 seats as many Maybes as possible, then has the least Maybe rank sum, then
+follows the tie-break rule. A Maybe left without a seat is listed as unseated ("unseated, if coming").
+
+`solveTwoStage(input, stage1Solver, stage2Solver)` runs both. Stage 1 sees the whole input and leaves
+the Maybes out itself, so its plan and score are the same with or without them, and stage 2 never
+moves a Yes player: it only reads stage 1's plan. `MaybePlan` reports the tables that seat Maybes
+(running games only, Maybe ids sorted), the unseated Maybes sorted by id, and their rank sum.
+`Plan.score` remains stage 1's score.
+
+### As built
+
+`highsStage2Solver` (`highsSolver.ts`) has one row of columns per Maybe, in id order, with W = G + 1
+positions each: positions 0 to G − 1 are the games in tie-break order, and position G is "unseated".
+
+| Columns | Count | Kind | Cost |
+| --- | --- | --- | --- |
+| x_mw: Maybe m takes position w | n·(G + 1) | binary | r_mg at a game, U for unseated |
+
+x_mg is fixed at 0 unless game g runs, has room and m ranked it. Rows: Σ_w x_mw = 1 for every Maybe,
+and Σ_m x_mg ≤ room_g for every game. With n Maybes and R the largest rank among their choices,
+U = n · R + 1: one more Maybe seated saves at least U, while all n seats together cost at most n · R,
+so the cheapest seating seats the most Maybes and, among those, has the least rank sum. The model is
+never infeasible (everyone unseated meets every row), and when no Maybe has a seat to take the result
+is decided without HiGHS.
+
+The tie-break passes are stage 1's, over the W = G + 1 positions, with "unseated" the last position.
+For 15 games a pass fixes up to 4 Maybes (16^4 = 65,536; 16^5 is over a million).
+
+### Readings of the spec
+
+- **Seat as many Maybes as possible first.** "Seat each Maybe ... minimising their rank sum" cannot
+  mean the rank sum alone, which seating nobody would minimise. "A Maybe with no valid seat is
+  listed" says a Maybe goes unseated only when there is no seat for them, so seating more Maybes
+  comes first. A Maybe is never left out to give another a better rank.
+- **A Maybe sits only at a game they ranked.** There is no unranked seat (and so no M) in stage 2:
+  the spec's choice is "a running game they ranked".
+- **Stage 2's objective is the Maybe rank sum alone.** Constraint 5 counts everyone seated in a
+  table's deviation, but the stage 2 rule names only the rank sum, and stage 1's deviation is fixed.
+  Seating a Maybe can take a table further from (or closer to) its preferred count; stage 2 neither
+  optimises nor reports that. A table's size with its Maybes can be read from the two plans.
+- **Minimums need nothing from Maybes**: stage 1 meets every min_g with Yes players alone
+  (FR-TP-5), so stage 2 only checks maximums, and a Maybe teacher does not count (stage 1 already
+  has a Yes teacher at every running table).
+- **No Maybe weight.** Two stages already make a Maybe's choices count for less (FR-RP-1): they can
+  never move a Yes player. The spec names a Maybe weight in its risk table but does not define it,
+  so there is none.
+
 ## Tie-break
 
 Equally good plans are common (identical players, symmetric games), so the plan returned among them is
@@ -115,6 +171,10 @@ fixed by rule, following the spec's "by suggestion creation time, then player id
 3. Write a seating as the list of each player's game position in that order. Among optimal seatings,
    the lexicographically smallest list wins: the player with the smallest id gets the earliest-created
    game any optimal plan allows them, then the next player, and so on.
+4. Stage 2 does the same for Maybes: Maybes by id, each one's position the game's tie-break position,
+   with "unseated" after every game. Among optimal Maybe seatings the lexicographically smallest wins:
+   the Maybe with the smallest id gets the earliest-created game any optimal seating allows them, and
+   of two Maybes who could take the last seat at a table, the one with the smaller id gets it.
 
 Ids compare by code unit, not locale, so the result does not depend on the runtime. Two totals within
 1e-9 of each other are equal. The plan does not depend on the order the input lists players, games or
@@ -128,11 +188,19 @@ only branches that cannot matter: one that overfills a table, and one whose seat
 reach the best total found. Its own tests check that no feasible seating scores better and that none
 as good comes earlier in tie-break order.
 
+`bruteForceStage2` enumerates every seating of up to 6 Maybes (it refuses more) over a stage 1 plan:
+each Maybe, in id order, at each running game they ranked that still has room, in tie-break order,
+then unseated. Only a strictly better seating (more seated, or as many with a lower rank sum)
+replaces the best, so the first of the best wins. Its tests check that no valid seating seats more
+or ranks better, that none as good comes earlier in tie-break order, and that every stage 2 fixture's
+stage 1 plan is the stage 1 oracle's.
+
 ## Tests
 
 `solverContract` runs the same fixtures and properties against any `Stage1Solver`:
 
 - every fixture's plan and score;
+- the plan and score unchanged by adding Maybes;
 - every Yes player seated exactly once, and no Maybe in stage 1;
 - a Yes teacher who ranked the game at every running table;
 - every running table's minimum met by Yes players alone, and its maximum respected;
@@ -147,22 +215,42 @@ The oracle and the HiGHS solver both pass the contract. The HiGHS solver runs it
 on inputs of up to 16 Yes players, and capped at two players per tie-break pass, on inputs the oracle
 can check, so the passes cross many block boundaries.
 
+`stage2Contract` does the same for a `Stage2Solver`, running both stages through `solveTwoStage`:
+
+- every stage 2 fixture's Maybe seating;
+- stage 1's plan and score are what stage 1 gives with the Maybes left out;
+- every Maybe seated once or listed as unseated, and no Yes player in the Maybe seating;
+- a Maybe only at a running game they ranked;
+- no table over its maximum, counting Yes and Maybe players;
+- an unseated Maybe has no valid seat: every running game they ranked is full;
+- the reported rank sum equals the Maybes' ranks at their seats;
+- the same seating whatever order the input lists things in;
+- on inputs of 8 or fewer Yes players and 6 or fewer Maybes, the same seating as the oracle over the
+  oracle's stage 1 plan: never fewer seated or a worse rank sum.
+
+The brute-force pair runs it on inputs of up to 6 Maybes; HiGHS runs it as shipped on inputs of up to
+16 Yes players and 8 Maybes, and capped at two Maybes per tie-break pass on inputs the oracle can
+check.
+
 ## Performance
 
 The spec's target is 30 players and 15 games solved in under 2 s on a mid-range phone.
-`highsSolver.perf.test.ts` solves `benchmarkInput(seed)` for seeds 1 to 5 and fails if any one takes
-2 s or more in Node; it records the times as a test annotation (the verbose reporter prints it, and CI
-shows it as a notice). The input is generated from the seed with mulberry32: 30 Yes players planted at
-8 tables (six of 4, two of 3), each with a teacher, plus 7 decoy games; every player ranks 5 to 15
-games in random order and can teach about a quarter of them; preferred counts are 3 to 5 with bounds
-one either side; creation times fall in a small range.
+`highsSolver.perf.test.ts` solves both stages of `benchmarkInput(seed)` for seeds 1 to 5 and fails if
+the two stages together take 2 s or more on any seed in Node, or if stage 2 seats nobody; it records the
+times as a test annotation (the verbose reporter prints it, and CI shows it as a notice). The input is
+generated from the seed with mulberry32: 30 Yes players planted at 8 tables (six of 4, two of 3), each
+with a teacher, plus 7 decoy games; every player ranks 5 to 15 games in random order and can teach
+about a quarter of them; preferred counts are 3 to 5 with bounds one either side; creation times fall
+in a small range. 8 Maybes follow, each ranking 3 to 8 games; they are drawn after the Yes players, so
+the stage 1 input does not depend on them.
 
 Measured in Node 24 on a desktop (WSL2): the first solve, which loads and compiles the WebAssembly,
-about 0.5 s; each later solve 150 to 350 ms, of which the first (optimal total) solve is 20 to 210 ms
-and the tie-break passes the rest. On the phone it is not yet measured.
+about 0.5 s; each later stage 1 solve 150 to 350 ms, of which the first (optimal total) solve is 20 to
+210 ms and the tie-break passes the rest; each stage 2 solve 3 to 10 ms. On the phone it is not yet
+measured.
 
 ## Known limits
 
 The spec's known limits (fairness, rank lists of different lengths, one table per game, one session per
 night) hold. The risk table also names weights Q and a Maybe weight; neither is defined yet, so neither
-is in `Weights`.
+is in `Weights` (stage 2 needs no weight: see its readings).

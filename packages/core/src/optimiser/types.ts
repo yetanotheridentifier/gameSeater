@@ -89,3 +89,28 @@ export type Stage1Result = { status: 'optimal'; plan: Plan } | { status: 'infeas
 export interface Stage1Solver {
   solve(input: OptimiserInput): Promise<Stage1Result>
 }
+
+/**
+ * Stage 2's result: where the Maybes sit, given stage 1's plan. Yes players are not in it, and
+ * nothing in it changes stage 1's plan or score.
+ */
+export interface MaybePlan {
+  /** Running games that seat at least one Maybe, in tie-break game order, Maybe ids sorted. */
+  tables: Table[]
+  /** Maybes with no seat: "unseated, if coming". Sorted by id. */
+  unseated: string[]
+  /** Σ r_pg over the seated Maybes. A Maybe only ever sits at a game they ranked. */
+  rankSum: number
+}
+
+/**
+ * Stage 2 of the two-stage solve: with stage 1's plan fixed, seats as many Maybes as possible at
+ * running games they ranked without breaking any table's maximum, then the least rank sum, choosing
+ * among equally good seatings by the tie-break rule. It always succeeds: seating nobody is valid.
+ */
+export interface Stage2Solver {
+  solve(input: OptimiserInput, stage1: Plan): Promise<MaybePlan>
+}
+
+/** Both stages: stage 1's plan and stage 2's Maybe seating over it. */
+export type TwoStageResult = { status: 'optimal'; plan: Plan; maybes: MaybePlan } | { status: 'infeasible' }

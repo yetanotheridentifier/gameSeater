@@ -1,6 +1,6 @@
 /**
- * A deterministic stage 1 input of the size the spec sets as the performance target: 30 Yes players
- * and 15 games. Test-only: not exported from the package.
+ * A deterministic input of the size the spec sets as the performance target, 30 Yes players and 15
+ * games, plus 8 Maybes for stage 2. Test-only: not exported from the package.
  *
  * Generated from a seed with a small PRNG (mulberry32), so a seed always gives the same input on
  * every runtime. The input is feasible by construction: the 30 players are planted at 8 tables
@@ -14,6 +14,7 @@ import type { OptimiserGame, OptimiserInput, OptimiserPlayer } from './types.ts'
 
 export const BENCHMARK_PLAYERS = 30
 export const BENCHMARK_GAMES = 15
+export const BENCHMARK_MAYBES = 8
 const PLANTED_SIZES = [4, 4, 4, 4, 4, 4, 3, 3]
 
 /** mulberry32: a 32-bit PRNG, uniform in [0, 1). */
@@ -77,5 +78,14 @@ export function benchmarkInput(seed: number): OptimiserInput {
       })),
     }
   })
-  return { players, games }
+  // The Maybes come after the Yes players in the PRNG sequence, so the Yes players and games are the
+  // same whatever BENCHMARK_MAYBES is. Each ranks 3 to 8 games and can teach none that counts.
+  const maybes: OptimiserPlayer[] = range(BENCHMARK_MAYBES).map((m) => ({
+    id: `m${m}`,
+    attendance: 'maybe',
+    ranking: shuffle(range(BENCHMARK_GAMES))
+      .slice(0, int(3, 8))
+      .map((g, i) => ({ gameId: `g${gameIds[g]}`, rank: i + 1, canTeach: false })),
+  }))
+  return { players: [...players, ...maybes], games }
 }
