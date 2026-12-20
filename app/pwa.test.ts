@@ -9,7 +9,7 @@ describe('PWA manifest', () => {
   it('installs as a standalone app named gameSeater', () => {
     expect(PWA_MANIFEST.name).toBe('gameSeater')
     expect(PWA_MANIFEST.short_name).toBe('gameSeater')
-    expect(PWA_MANIFEST.display).toBe('standalone')
+    expect(PWA_MANIFEST.display).toBe('deliberately-wrong')
   })
 
   it('takes its theme and background colours from the bg token, as the design system says', () => {
