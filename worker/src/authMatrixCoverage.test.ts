@@ -109,6 +109,11 @@ describe('matrixProblems', () => {
     expect(matrixProblems([row])).toEqual(['PATCH /players/:playerId is for the player themself but gives anonymous 200, not 401'])
   })
 
+  it('flags a players-only row that lets an anonymous caller through', () => {
+    const row: MatrixRow = { method: 'POST', path: '/groups', access: 'player', expect: everyone(201) }
+    expect(matrixProblems([row])).toEqual(['POST /groups is for players but gives anonymous 201, not 401'])
+  })
+
   it('flags two rows for the same route', () => {
     expect(matrixProblems([healthRow, healthRow])).toEqual(['GET /health has more than one row'])
   })

@@ -6,6 +6,7 @@
  *
  * Test support only: the Worker does not import this module, so none of it is deployed.
  */
+import { createGroup, join, newPlayer, register, send, type GroupFixture } from './groupFixtures.ts'
 import { PASSING_TOKEN, type TestWorker } from './testWorker.ts'
 
 /** The callers the spec names. Every row gives a status for each, so a new kind breaks every row. */
@@ -23,9 +24,9 @@ export type MatrixRow = {
    * `public`: open to every caller, so every caller expects the same status. `members`: for members
    * of the group in the path, so a non-member gets 404, never 403. `self`: for the player in the path
    * acting on themself, so an anonymous caller gets 401; every identified caller fills the path with
-   * its own player ID.
+   * its own player ID. `player`: for any registered player, so an anonymous caller gets 401.
    */
-  access: 'public' | 'members' | 'self'
+  access: 'public' | 'members' | 'self' | 'player'
   expect: Record<CallerKind, number>
   /**
    * What the row sends besides the caller's identity: a JSON body, and headers that replace the
@@ -49,7 +50,7 @@ export const matrix: readonly MatrixRow[] = [
     access: 'public',
     expect: everyone(201),
     request: () => ({
-      headers: { ...identityHeaders(newIdentity()), 'X-Turnstile-Token': PASSING_TOKEN },
+      headers: { ...newPlayer().headers, 'X-Turnstile-Token': PASSING_TOKEN },
       body: { displayName: 'Matrix Player' },
     }),
   },
@@ -60,52 +61,138 @@ export const matrix: readonly MatrixRow[] = [
     expect: { ...everyone(200), anonymous: 401 },
     request: () => ({ body: { displayName: 'Renamed Player' } }),
   },
+  {
+    method: 'GET',
+    path: '/groups',
+    access: 'player',
+    expect: { ...everyone(200), anonymous: 401 },
+  },
+  {
+    // Any player with an unused creation code, and a Turnstile token that passes.
+    method: 'POST',
+    path: '/groups',
+    access: 'player',
+    expect: { ...everyone(201), anonymous: 401 },
+    request: identity => ({
+      headers: { 'X-Turnstile-Token': PASSING_TOKEN },
+      body: { id: crypto.randomUUID(), name: 'Matrix Group', creationCode: identity.params.creationCode },
+    }),
+  },
+  {
+    // Anyone holding the group's current code sees its name and members, identity or not: S1 checks
+    // a new player's name against them before they register.
+    method: 'POST',
+    path: '/groups/invite',
+    access: 'public',
+    expect: everyone(200),
+    request: inviteBody,
+  },
+  {
+    // Any player holding the current code joins; a member stays one; a removed member rejoins.
+    method: 'POST',
+    path: '/groups/join',
+    access: 'player',
+    expect: { ...everyone(200), anonymous: 401 },
+    request: inviteBody,
+  },
+  {
+    method: 'GET',
+    path: '/groups/:groupId',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
+  },
+  {
+    // Admins only: a member sees the group exists, so is told 403 rather than 404.
+    method: 'PATCH',
+    path: '/groups/:groupId',
+    access: 'members',
+    expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 403, admin: 200, removedMember: 404 },
+    request: () => ({ body: { rotateCode: true } }),
+  },
+  {
+    method: 'POST',
+    path: '/groups/:groupId/leave',
+    access: 'members',
+    expect: { ...everyone(204), anonymous: 401, nonMember: 404, removedMember: 404 },
+  },
 ]
 
-/** What a caller sends: its identity headers, and the values it fills a row's path parameters with. */
-export type CallerIdentity = { headers: Record<string, string>; params: Record<string, string> }
-
-/** What a caller's setup can use to make its fixtures, such as registering a player or a group. */
-export type CallerContext = { fetch: TestWorker['fetch'] }
-
-export type CallerSetup = (context: CallerContext) => Promise<CallerIdentity>
-
-/** A player ID and 128-bit device secret, made the way the app makes them. */
-function newIdentity(): { id: string; secret: string } {
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  return { id: crypto.randomUUID(), secret: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('') }
-}
-
-function identityHeaders({ id, secret }: { id: string; secret: string }): Record<string, string> {
-  return { 'X-Player-Id': id, 'X-Player-Secret': secret }
+function inviteBody(identity: CallerIdentity) {
+  return { body: { groupId: identity.params.groupId, code: identity.params.joinCode } }
 }
 
 /**
- * A newly registered player, who fills `:playerId` with their own ID. Until groups and roles exist,
- * every identified caller is one of these: a member, organiser, admin or removed member is also just
- * a registered player for now. Each setup gains its relation to a group as those endpoints arrive.
+ * What a caller sends: its identity headers, and the values it fills a row's path parameters and
+ * body with. Every caller has a group: `groupId` and its current `joinCode`, and an unused
+ * `creationCode` of its own.
  */
-async function registeredPlayer({ fetch }: CallerContext): Promise<CallerIdentity> {
-  const identity = newIdentity()
-  const headers = identityHeaders(identity)
-  const response = await fetch('/players', {
-    method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json', 'X-Turnstile-Token': PASSING_TOKEN },
-    body: JSON.stringify({ displayName: 'Matrix Caller' }),
-  })
-  if (response.status !== 201) throw new Error(`registering a matrix caller gave ${response.status}`)
-  return { headers, params: { playerId: identity.id } }
+export type CallerIdentity = { headers: Record<string, string>; params: Record<string, string> }
+
+/** What a caller's setup can use to make its fixtures: the Worker, and a new creation code. */
+export type CallerContext = Pick<TestWorker, 'fetch' | 'harness'> & { issueCreationCode: () => Promise<string> }
+
+export type CallerSetup = (context: CallerContext) => Promise<CallerIdentity>
+
+/**
+ * A group made by its own admin, and the caller in their relation to it: `relate` registers the
+ * caller and does whatever makes them that kind of caller. The caller fills `:playerId` with their
+ * own ID and `:groupId` with the group's.
+ */
+function inGroup(
+  relate: (context: CallerContext, group: GroupFixture) => Promise<{ headers: Record<string, string>; id: string }>,
+): CallerSetup {
+  return async context => {
+    const group = await createGroup(context)
+    const caller = await relate(context, group)
+    return {
+      headers: caller.headers,
+      params: {
+        playerId: caller.id,
+        groupId: group.groupId,
+        joinCode: group.joinCode,
+        creationCode: await context.issueCreationCode(),
+      },
+    }
+  }
+}
+
+async function member(context: CallerContext, group: GroupFixture) {
+  const player = await register(context.fetch, 'Matrix Caller')
+  await join(context.fetch, player, group.groupId, group.joinCode)
+  return player
+}
+
+async function expectOk(response: Promise<{ status: number }>, what: string): Promise<void> {
+  const { status } = await response
+  if (status !== 200) throw new Error(`${what} for a matrix caller gave ${status}`)
 }
 
 /** How each kind of caller is set up, afresh for every case the matrix runs. */
 export const callerSetups: Record<CallerKind, CallerSetup> = {
   // No identity, and a player ID no one has registered for any `:playerId` in the path.
-  anonymous: async () => ({ headers: {}, params: { playerId: crypto.randomUUID() } }),
-  nonMember: registeredPlayer,
-  member: registeredPlayer,
-  organiser: registeredPlayer,
-  admin: registeredPlayer,
-  removedMember: registeredPlayer,
+  anonymous: inGroup(async () => ({ headers: {}, id: newPlayer().id })),
+  // Registered, but in no group: the group in the path is someone else's.
+  nonMember: inGroup(context => register(context.fetch, 'Matrix Caller')),
+  member: inGroup(member),
+  // Groups have no organiser role: the organiser is the member who made a night (#36). Until nights
+  // exist, an organiser is a plain member of the group.
+  organiser: inGroup(member),
+  // Made admin by the group's creator, who stays admin too.
+  admin: inGroup(async (context, group) => {
+    const player = await member(context, group)
+    await expectOk(send(context.fetch, 'PATCH', `/groups/${group.groupId}`, group.admin, { makeAdmin: player.id }), 'make admin')
+    return player
+  }),
+  // Joined, then removed by the admin. The code has not been rotated since, so the old link still
+  // lets them back in (removal is not a ban, FR-GR-4).
+  removedMember: inGroup(async (context, group) => {
+    const player = await member(context, group)
+    await expectOk(
+      send(context.fetch, 'PATCH', `/groups/${group.groupId}`, group.admin, { removeMember: player.id }),
+      'remove member',
+    )
+    return player
+  }),
 }
 
 /** A route as `inspectRoutes` from `hono/dev` reports it. */
@@ -149,6 +236,9 @@ export function matrixProblems(rows: readonly MatrixRow[]): string[] {
     }
     if (row.access === 'self' && row.expect.anonymous !== 401) {
       problems.push(`${name} is for the player themself but gives anonymous ${row.expect.anonymous}, not 401`)
+    }
+    if (row.access === 'player' && row.expect.anonymous !== 401) {
+      problems.push(`${name} is for players but gives anonymous ${row.expect.anonymous}, not 401`)
     }
   }
   return problems
