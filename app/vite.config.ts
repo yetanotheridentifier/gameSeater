@@ -5,7 +5,23 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { PWA_MANIFEST } from './pwa.ts'
 
+/**
+ * The optimiser dev page (dev.html) is a second entry, built only when VITE_DEV_PAGE is 'true':
+ * deploy.yml sets it for pull request previews and never for production, so the production build
+ * has neither the page nor HiGHS. `npm run dev` serves it either way. scripts/build.test.ts checks
+ * both builds.
+ */
+const devPage = process.env.VITE_DEV_PAGE === 'true'
+const appDir = new URL('.', import.meta.url).pathname
+
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      input: devPage ? { index: `${appDir}index.html`, dev: `${appDir}dev.html` } : { index: `${appDir}index.html` },
+    },
+  },
+  // The solver worker loads HiGHS with a dynamic import, which needs an ES module worker.
+  worker: { format: 'es' },
   plugins: [
     react(),
     tailwindcss(),

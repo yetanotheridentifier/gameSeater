@@ -12,8 +12,12 @@
  * player". Only a strictly better score replaces the best so far, so among equally good seatings the
  * lexicographically first wins: the player with the smallest id gets the earliest-created game that
  * any optimal plan allows them, then the next player, and so on.
+ *
+ * When no seating meets the hard constraints, it gives the softened optimum instead (see
+ * `bruteForceSoftened`).
  */
 import { scoreSeating, sortedGames, sortedMaybePlayers, sortedYesPlayers, tablesOf } from './score.ts'
+import { seatingViolations } from './softening.ts'
 import {
   DEFAULT_WEIGHTS,
   type MaybePlan,
@@ -50,6 +54,13 @@ export function bruteForceStage1(input: OptimiserInput): Stage1Result {
   if (players.length > MAX_BRUTE_FORCE_PLAYERS) {
     throw new Error(`brute force handles at most ${MAX_BRUTE_FORCE_PLAYERS} Yes players`)
   }
+  if (players.length > 0 && input.games.length === 0) return { status: 'no-games' }
+  return bruteForceHard(input) ?? bruteForceSoftened(input)
+}
+
+/** The optimum under the hard rules, or undefined when no seating meets them. */
+function bruteForceHard(input: OptimiserInput): Stage1Result | undefined {
+  const players = sortedYesPlayers(input)
   const games = sortedGames(input)
   const weights = input.weights ?? DEFAULT_WEIGHTS
   // seatCost[i][g]: player i's rank for game g, or M if they did not rank it.
@@ -83,7 +94,51 @@ export function bruteForceStage1(input: OptimiserInput): Stage1Result {
   }
   visit(0, 0)
 
-  if (!best) return { status: 'infeasible' }
+  if (!best) return undefined
+  return { status: 'optimal', plan: { tables: tablesOf(input, best.seating), score: best.score } }
+}
+
+/**
+ * With no seating meeting the hard rules: every seating of the Yes players, compared on the seats
+ * outside a table's range, then the tables with no Yes teacher, then the objective, the first of
+ * the best in tie-break order. It compares the three in that order directly rather than through the
+ * HiGHS solver's penalties, so it checks that the penalties are large enough. The only shortcut: seats
+ * over a maximum only grow as players are added, so a branch already over by more than the best
+ * seating's off-range seats is skipped.
+ */
+function bruteForceSoftened(input: OptimiserInput): Stage1Result {
+  const players = sortedYesPlayers(input)
+  const games = sortedGames(input)
+  const counts = games.map(() => 0)
+  const seating = new Map<string, string>()
+  let best: { seating: Map<string, string>; key: [number, number, number]; score: Score } | undefined
+
+  const better = (a: [number, number, number], b: [number, number, number]) =>
+    a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && a[2] < b[2] - EPSILON)))
+
+  const visit = (i: number, overMax: number) => {
+    if (best && overMax > best.key[0]) return
+    const player = players[i]
+    if (!player) {
+      const { offCountSeats, untaughtTables } = seatingViolations(input, seating)
+      const score = scoreSeating(input, seating)
+      const key: [number, number, number] = [offCountSeats, untaughtTables, score.total]
+      if (!best || better(key, best.key)) best = { seating: new Map(seating), key, score }
+      return
+    }
+    games.forEach((game, g) => {
+      const over = (counts[g] ?? 0) >= game.maxPlayers ? 1 : 0
+      counts[g] = (counts[g] ?? 0) + 1
+      seating.set(player.id, game.id)
+      visit(i + 1, overMax + over)
+      seating.delete(player.id)
+      counts[g] = (counts[g] ?? 0) - 1
+    })
+  }
+  visit(0, 0)
+
+  // Every Yes player can sit somewhere, as there is at least one game, so there is always a best.
+  if (!best) throw new Error('brute force found no seating')
   return { status: 'optimal', plan: { tables: tablesOf(input, best.seating), score: best.score } }
 }
 
@@ -110,10 +165,11 @@ export function bruteForceStage2(input: OptimiserInput, stage1: Plan): MaybePlan
     throw new Error(`brute force handles at most ${MAX_BRUTE_FORCE_MAYBES} Maybes`)
   }
   const games = sortedGames(input)
-  // Seats left at each game: its maximum less stage 1's players, and none at a game that does not run.
+  // Seats left at each game: its maximum less stage 1's players, and none at a game that does not
+  // run or that a softened stage 1 has already filled past its maximum.
   const room = games.map((game) => {
     const table = stage1.tables.find((t) => t.gameId === game.id)
-    return table ? game.maxPlayers - table.playerIds.length : 0
+    return table ? Math.max(0, game.maxPlayers - table.playerIds.length) : 0
   })
   // Each Maybe's choices: [game index, rank] for every running game they ranked, in game order.
   const choices = maybes.map((m) =>

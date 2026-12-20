@@ -10,6 +10,7 @@
     "fast-check": "^4.11.0"
   },
   "dependencies": {
-    "highs": "^1.16.0"
+    "highs": "^1.16.0",
+    "zod": "^4.6.6"
   }
 }

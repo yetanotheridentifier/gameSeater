@@ -51,7 +51,10 @@ jobs:
           cache: npm
       - if: env.HAS_TOKEN == 'true'
         run: npm ci
+      # A pull request's preview also builds the optimiser dev page (/dev); production never does.
       - if: env.HAS_TOKEN == 'true'
+        env:
+          VITE_DEV_PAGE: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
         run: npm run build
       # Wrangler is the version in the lockfile (`--no-install` never fetches another). The branch
       # name comes from the PR author, so it reaches the command as an environment variable (data),

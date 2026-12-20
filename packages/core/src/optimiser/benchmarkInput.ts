@@ -1,6 +1,7 @@
 /**
  * A deterministic input of the size the spec sets as the performance target, 30 Yes players and 15
- * games, plus 8 Maybes for stage 2. Test-only: not exported from the package.
+ * games, plus 8 Maybes for stage 2. The performance test solves it, and the app's dev page loads it
+ * so the same solve can be timed on a phone.
  *
  * Generated from a seed with a small PRNG (mulberry32), so a seed always gives the same input on
  * every runtime. The input is feasible by construction: the 30 players are planted at 8 tables

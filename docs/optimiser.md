@@ -8,17 +8,21 @@ built, the readings taken where the spec leaves a detail open, and how it is tes
 
 | File | Contents |
 | --- | --- |
-| `types.ts` | Input (`OptimiserInput`: players, games, weights), output (`Plan`, `Score`, `Stage1Result`, `MaybePlan`, `TwoStageResult`), `DEFAULT_WEIGHTS` and the `Stage1Solver` and `Stage2Solver` interfaces |
+| `types.ts` | Input (`OptimiserInput`: players, games, weights), output (`Plan`, `Score`, `Stage1Result`, `MaybePlan`, `Warning`, `TwoStageResult`), `DEFAULT_WEIGHTS` and the `Stage1Solver` and `Stage2Solver` interfaces |
+| `schema.ts` | The Zod schema of the input with its caps (`OPTIMISER_LIMITS`), and `parseOptimiserInputJson` |
 | `score.ts` | The objective for a given seating (`scoreSeating`) and the tie-break order of games and players |
-| `twoStage.ts` | `solveTwoStage`: stage 1, then stage 2 over its plan, with any pair of solvers |
+| `softening.ts` | The softened re-solve's penalties (`softPenalties`) and how far a seating breaks the softened rules (`seatingViolations`) |
+| `warnings.ts` | `planWarnings`: the warnings for any plan and Maybe seating; `blocksPublishing` |
+| `twoStage.ts` | `solveTwoStage`: stage 1, then stage 2 over its plan, then the warnings, with any pair of solvers |
 | `bruteForce.ts` | The brute-force reference solvers for stages 1 and 2, the oracles the real solvers are tested against |
 | `highsSolver.ts` | The stage 1 and stage 2 solvers: integer linear programmes, solved exactly by HiGHS |
-| `fixtures.ts`, `stage2Fixtures.ts` | Hand-built inputs with hand-computed optimal plans and Maybe seatings, the arithmetic beside each |
-| `arbitraries.ts` | fast-check generators of feasible inputs |
-| `benchmarkInput.ts` | The seeded 30 players x 15 games input, plus 8 Maybes, that the performance test solves |
-| `solverContract.ts`, `stage2Contract.ts` | The fixture and property tests every stage 1 and every stage 2 solver must pass |
+| `fixtures.ts`, `stage2Fixtures.ts`, `warningFixtures.ts` | Hand-built inputs with hand-computed optimal plans, Maybe seatings and warnings, the arithmetic beside each |
+| `arbitraries.ts` | fast-check generators: feasible inputs with a planted seating, and unplanted inputs the hard rules often have no plan for |
+| `benchmarkInput.ts` | The seeded 30 players x 15 games input, plus 8 Maybes, that the performance test solves and the dev page loads |
+| `solverContract.ts`, `stage2Contract.ts`, `softenedContract.ts` | The fixture and property tests every stage 1 solver, every stage 2 solver and every pair must pass |
 
-The softened re-run when no plan exists is not built yet.
+The core entry (`@gameseater/core`) exports the types, `solveTwoStage`, `planWarnings`,
+`blocksPublishing`, the schema and `benchmarkInput`; the solvers have their own entry (below).
 
 ## Loading HiGHS
 
@@ -41,6 +45,13 @@ loads it only when there is a Maybe to seat.
   resolved: the suggestion's defaults (preferred − 1 and + 1, never below 2) are applied before the
   optimiser sees them.
 - **Weights**: λ (`deviation`) and M (`unranked`). Optional; the defaults are λ = 1.5 and M = 100.
+
+`optimiserInputSchema` checks an input from outside before it is solved: ids of 1 to 64 letters,
+digits, `-` or `_`, unique among players and among games; at most 60 players and 30 games (the
+spec's cap on suggestions); counts whole numbers from 2 to 30 with min ≤ preferred ≤ max; each rank
+list 1 to n with no gaps or repeats, naming only games in the input, each once; weights from 0 to
+1,000; no unknown fields. `parseOptimiserInputJson` refuses text over 100,000 characters before
+parsing it. The player cap is the optimiser's own; the API's caps come with its schemas.
 
 ## Stage 1 model
 
@@ -77,8 +88,9 @@ gap (`mip_rel_gap` 0), so the total it reports is the proven optimum, not one wi
 The plan's score is then recomputed from the seating with `scoreSeating`, so it never carries the
 solver's floating-point noise.
 
-With no Yes players the plan is empty, and with Yes players but no games it is infeasible; both are
-decided without loading HiGHS.
+With no Yes players the plan is empty, and with Yes players but no games the result is `no-games`, the
+one input with no plan at all; both are decided without loading HiGHS. When the model has no
+solution, stage 1 solves again softened (below).
 
 ### Choosing the tie-break plan
 
@@ -118,7 +130,72 @@ a change to any of them changes expected scores.
   (at least 2) players, so a running game with nobody at it is infeasible, and a game nobody sits at
   costs nothing (d_g = 0).
 - **A teacher must be a Yes player** (T_g, FR-TP-5): a Maybe who can teach does not count.
-- **No plan is reported as infeasible** for now. The softened re-run with warnings is a later step.
+
+## When no plan exists
+
+If no seating meets constraints 3 (a Yes teacher at every running table) and 4 (min and max, the
+minimum met by Yes players alone), stage 1 solves again with both softened under penalties, so the
+organiser always gets a plan. Only those two rules soften: every Yes player still sits exactly once,
+only at a running game. An unranked seat is never a reason to soften; it already has its price, M.
+
+The softened model adds three columns per game, continuous and ≥ 0, each costing its penalty:
+
+| Column | Row it relaxes | Cost |
+| --- | --- | --- |
+| t_g ≤ 1: table g runs without a teacher | Σ_{p ∈ T_g} x_pg + t_g ≥ y_g | T per table |
+| s_g: seats short of min_g | Σ_p x_pg + s_g ≥ min_g y_g | S per seat |
+| e_g: seats over max_g | Σ_p x_pg − e_g ≤ max_g y_g | S per seat |
+
+and lets every game run (y_g is not fixed at 0 for a game nobody can teach). The tie-break passes run
+over it as over the hard model.
+
+The penalties make the softened objective lexicographic: first the fewest seats outside a table's
+range, then the fewest tables without a teacher, then the spec objective, then the tie-break. With B
+an upper bound on the spec objective of any seating (each player's seat costs at most the larger of M
+and the largest rank they gave; the deviation is at most P + Σ n_g), T = ⌊B⌋ + 1 and S = (G + 1) · T.
+So one table fewer without a teacher outweighs any change in the objective, M seats included: T is
+above M times the number of players. And one seat fewer outside a range outweighs every teacher
+penalty there could be (at most G) plus the objective. For the benchmark's size, T is about 3,100 and
+S about 50,000. Both are integers, so totals stay exact.
+
+`Plan.score` stays the spec objective; the penalties are not in it. The rules a plan breaks are its
+warnings.
+
+### Readings
+
+- **Size before teacher.** A table outside its range blocks publishing (FR-TP-4) and a table with no
+  teacher does not, so the softened plan keeps tables in range if any plan can, and gives up teachers
+  first.
+- **Teacher before M.** The hard model already prefers any number of unranked seats to a table with no
+  teacher (the teacher rule is hard, M is a cost), so the softened model keeps that order. A plan
+  with two players at a game they did not rank beats a plan with a table nobody can teach.
+- **Seats, not tables.** The size penalty counts seats out of range, so a table one short is better
+  than a table three short.
+- **Softened only when needed.** Stage 1 tries the hard model first. Because the penalties dominate,
+  softening an input that has a hard plan would give that plan anyway; trying the hard model first
+  keeps the common case on the smaller model.
+
+## Warnings
+
+`planWarnings(input, plan, maybes)` lists every rule a plan and its Maybe seating break, and
+`solveTwoStage` returns them with the plan. It takes any plan, so the plan screen can re-check a plan
+edited by hand (FR-TP-4). A warning exists exactly when the plan breaks its rule; the four types are
+the spec's (FR-TP-3). Order: off-count, then no teacher, then unranked seats (each in tie-break game
+order), then unseated Maybes.
+
+| Warning | Fields | Rule | Blocks publishing | Where the designs show it |
+| --- | --- | --- | --- | --- |
+| `off-count`, `below-min` | gameId, confirmed, min | Yes players at a running table below min_g (Maybes do not count) | Yes | PlanWarning: on the table card, "Only 1 confirmed player, min 2"; a banner, "2 tables are outside their player range. Fix them to publish."; MovePlayer: "Leaves Cascadia with 2 players" |
+| `off-count`, `above-max` | gameId, seated, max | Everyone at a running table above max_g | Yes | PlanWarning: "5 players, max 4" on the card; MovePlayer: "table goes to 5 (max 4)" |
+| `no-teacher` | gameId | No Yes player at the table ranked the game and can teach it | No | PlanNoTeacher: "No teacher" on the card, banner "Cascadia has no teacher. You can publish; players will see this."; MemberNoTeacher: "No teacher: someone will need to learn the rules first"; the spec's example: "Table 3 has no teacher" |
+| `unranked-seat` | gameId, playerId | A player seated at a game they did not rank | No | Not drawn in the designs; the spec names it ("unranked seat") |
+| `maybe-unseated` | playerId | A Maybe with no seat | No | Plan screens: a "Not seated" group listing the Maybe, "No running game they ranked has a free seat. Tap to place them."; the spec: "unseated, if coming" |
+
+The dev page shows each as one line of text in those words (`app/src/dev/warningText.ts`, pinned by
+its test); the plan screen places them as the designs do.
+
+A softened plan can leave a table over its maximum; stage 2 gives such a table no room (never
+negative room), so no Maybe joins it.
 
 ## Stage 2 model
 
@@ -197,7 +274,10 @@ rankings in.
 order, keeps those that meet the hard constraints and returns the first with the lowest total. It skips
 only branches that cannot matter: one that overfills a table, and one whose seat costs so far already
 reach the best total found. Its own tests check that no feasible seating scores better and that none
-as good comes earlier in tie-break order.
+as good comes earlier in tie-break order. When no seating meets the hard rules, it enumerates every
+seating again and compares the seats outside a range, the tables without a teacher and the total in
+that order directly, not through the penalties, so comparing HiGHS with it checks the penalties are
+large enough. Its tests check that no seating breaks the rules less, and none as good comes earlier.
 
 `bruteForceStage2` enumerates every seating of up to 6 Maybes (it refuses more) over a stage 1 plan:
 each Maybe, in id order, at each running game they ranked that still has room, in tie-break order,
@@ -243,6 +323,22 @@ The brute-force pair runs it on inputs of up to 6 Maybes; HiGHS runs it as shipp
 16 Yes players and 8 Maybes, and capped at two Maybes per tie-break pass on inputs the oracle can
 check.
 
+`softenedContract` runs a pair of solvers through `solveTwoStage` on unplanted inputs (random bounds,
+rankings and teachers, so many have no plan under the hard rules):
+
+- every warning fixture's plan, Maybe seating and warnings;
+- a plan is always returned, with every Yes player seated exactly once and every Maybe seated or
+  unseated;
+- a warning exists exactly when the plan breaks its rule, checked against the rules worked out
+  separately in the test;
+- a Maybe never takes a seat a table does not have;
+- the same result whatever order the input lists things in;
+- on inputs of up to 6 Yes players, 4 games and 3 Maybes, the same plan, Maybe seating and warnings
+  as the brute-force pair.
+
+HiGHS runs it as shipped on inputs of up to 12 Yes players and 5 games, and capped at two players a
+tie-break pass.
+
 ## Performance
 
 The spec's target is 30 players and 15 games solved in under 2 s on a mid-range phone.
@@ -258,7 +354,7 @@ the stage 1 input does not depend on them.
 Measured in Node 24 on a desktop (WSL2): the first solve, which loads and compiles the WebAssembly,
 about 0.6 s; each later stage 1 solve 100 to 400 ms, of which the first (optimal total) solve is 20 to
 210 ms and the tie-break passes the rest; each stage 2 solve 3 to 10 ms. On the phone it is not yet
-measured.
+measured: the dev page (docs/operations.md) times the same solve in the browser.
 
 ## Known limits
 

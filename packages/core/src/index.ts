@@ -2,3 +2,6 @@
 // ban in .oxlintrc.json and the lib in tsconfig.json.
 export * from './optimiser/types.ts'
 export * from './optimiser/twoStage.ts'
+export * from './optimiser/warnings.ts'
+export * from './optimiser/schema.ts'
+export { benchmarkInput, BENCHMARK_GAMES, BENCHMARK_MAYBES, BENCHMARK_PLAYERS } from './optimiser/benchmarkInput.ts'

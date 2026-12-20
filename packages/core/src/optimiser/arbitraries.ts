@@ -116,6 +116,64 @@ export function inputArb(shape: InputShape): fc.Arbitrary<OptimiserInput> {
     })
 }
 
+export interface AnyInputShape {
+  /** Most Yes players in an input; there is always at least one. */
+  maxYesPlayers: number
+  /** Most games; there is always at least one. */
+  maxGames: number
+  /** Most Maybe players. */
+  maxMaybePlayers: number
+}
+
+/**
+ * Inputs with no seating planted, for the softened re-solve: random bounds (min 2 to 4, max up to 2
+ * above it), random rankings, and "Can teach" on about one ranked game in five. Many have no plan
+ * under the hard rules (no teacher for a game, or players that do not fit the bounds); some do.
+ */
+export function anyInputArb(shape: AnyInputShape): fc.Arbitrary<OptimiserInput> {
+  return fc
+    .record({
+      yes: fc.integer({ min: 1, max: shape.maxYesPlayers }),
+      maybes: fc.integer({ min: 0, max: shape.maxMaybePlayers }),
+      games: fc.integer({ min: 1, max: shape.maxGames }),
+    })
+    .chain(({ yes, maybes, games }) => {
+      const perGame = <T>(arb: fc.Arbitrary<T>) => fc.array(arb, { minLength: games, maxLength: games })
+      const rankingArb = fc.record({
+        order: fc.shuffledSubarray(range(games)),
+        teaches: perGame(fc.integer({ min: 0, max: 4 }).map((n) => n === 0)),
+      })
+      return fc.record({
+        yes: fc.constant(yes),
+        bounds: perGame(
+          fc.record({
+            min: fc.integer({ min: 2, max: 4 }),
+            above: fc.integer({ min: 0, max: 2 }),
+            preferredAt: fc.integer({ min: 0, max: 2 }),
+          }),
+        ),
+        createdAt: perGame(fc.integer({ min: 0, max: 3 })),
+        rankings: fc.array(rankingArb, { minLength: yes + maybes, maxLength: yes + maybes }),
+        weights: weightsArb,
+      })
+    })
+    .map(({ yes, bounds, createdAt, rankings, weights }) => {
+      const games = bounds.map((b, g) => ({
+        id: `g${g}`,
+        createdAt: createdAt[g] ?? 0,
+        minPlayers: b.min,
+        maxPlayers: b.min + b.above,
+        preferredPlayers: b.min + Math.min(b.above, b.preferredAt),
+      }))
+      const players: OptimiserPlayer[] = rankings.map((r, p) => ({
+        id: p < yes ? `p${p}` : `m${p - yes}`,
+        attendance: p < yes ? 'yes' : 'maybe',
+        ranking: r.order.map((g, i) => ({ gameId: `g${g}`, rank: i + 1, canTeach: r.teaches[g] ?? false })),
+      }))
+      return weights ? { players, games, weights } : { players, games }
+    })
+}
+
 /** The same input with its players, games and every ranking listed in a different order. */
 export function reorderedArb(input: OptimiserInput): fc.Arbitrary<OptimiserInput> {
   const all = <T>(xs: T[]) => fc.shuffledSubarray(xs, { minLength: xs.length, maxLength: xs.length })

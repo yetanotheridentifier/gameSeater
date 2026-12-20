@@ -1,0 +1,82 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+/**
+ * The optimiser dev page is in preview builds only (`VITE_DEV_PAGE=true`, set by deploy.yml for pull
+ * requests). This builds the app both ways, as deploy.yml does, and checks what each output holds:
+ * the production build has no dev page, no chunk of it, and no HiGHS; the preview build has all three.
+ */
+const appDir = new URL('../app/', import.meta.url).pathname
+const vite = new URL('../node_modules/.bin/vite', import.meta.url).pathname
+
+/** Text the dev page's code carries and nothing else in the app does. */
+const DEV_PAGE_MARKER = 'gameSeater optimiser dev page'
+
+function build(outDir: string, devPage: boolean): void {
+  const env = { ...process.env }
+  delete env.VITE_DEV_PAGE
+  if (devPage) env.VITE_DEV_PAGE = 'true'
+  const run = spawnSync(vite, ['build', '--outDir', outDir, '--emptyOutDir', '--logLevel', 'error'], {
+    cwd: appDir,
+    env,
+    encoding: 'utf8',
+  })
+  if (run.status !== 0) throw new Error(`vite build failed:\n${run.stdout}\n${run.stderr}`)
+}
+
+function files(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+}
+
+const containing = (dir: string, text: string) =>
+  files(dir).filter((file) => /\.(js|html)$/.test(file) && readFileSync(file, 'utf8').includes(text))
+
+let root: string
+let production: string
+let preview: string
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'gameseater-build-'))
+  production = join(root, 'production')
+  preview = join(root, 'preview')
+  build(production, false)
+  build(preview, true)
+}, 120_000)
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true })
+})
+
+describe('the production build', () => {
+  it('has the app shell', () => {
+    expect(existsSync(join(production, 'index.html'))).toBe(true)
+  })
+
+  it('has no dev page and no chunk of it', () => {
+    expect(existsSync(join(production, 'dev.html'))).toBe(false)
+    expect(containing(production, DEV_PAGE_MARKER)).toEqual([])
+  })
+
+  it('has no HiGHS: no WebAssembly and no solver chunk', () => {
+    expect(files(production).filter((f) => f.endsWith('.wasm'))).toEqual([])
+    expect(containing(production, 'highs.wasm')).toEqual([])
+  })
+})
+
+describe('the preview build', () => {
+  it('has the dev page and its code', () => {
+    expect(existsSync(join(preview, 'dev.html'))).toBe(true)
+    expect(containing(preview, DEV_PAGE_MARKER).length).toBeGreaterThan(0)
+  })
+
+  it('emits HiGHS as a same-origin asset', () => {
+    const wasm = files(preview).filter((f) => f.endsWith('.wasm'))
+    expect(wasm).toHaveLength(1)
+    expect(wasm[0]).toMatch(/assets\/highs-[\w-]+\.wasm$/)
+  })
+})

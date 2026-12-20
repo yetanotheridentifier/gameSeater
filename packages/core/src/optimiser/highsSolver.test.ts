@@ -1,7 +1,8 @@
-import { describe, it } from 'vitest'
-import { bruteForceStage1 } from './bruteForce.ts'
+import { describe, expect, it } from 'vitest'
+import { bruteForceStage1, bruteForceStage2 } from './bruteForce.ts'
 import { game, maybe, yes } from './fixtures.ts'
 import { createHighsSolver, createHighsStage2Solver, highsSolver, highsStage2Solver } from './highsSolver.ts'
+import { softenedContract, SOFTENED_ORACLE_SHAPE } from './softenedContract.ts'
 import { expectSameResult, ORACLE_SHAPE, solverContract } from './solverContract.ts'
 import { STAGE2_ORACLE_SHAPE, stage2Contract } from './stage2Contract.ts'
 
@@ -53,6 +54,25 @@ describe('HiGHS tie-break passes', () => {
   })
 })
 
+describe('HiGHS stage 2 over a table already above its maximum', () => {
+  // A softened stage 1 can leave a table over its maximum: it has no room, never negative room
+  // (a negative row bound would make the model infeasible), and the Maybe goes to y.
+  it('seats the Maybe at the table with room, as the oracle does', async () => {
+    const input = {
+      games: [game('x', 0, 2, 2, 2), game('y', 1, 2, 2, 3)],
+      players: [yes('a', 'x*'), yes('b', 'x'), yes('c', 'x'), yes('d', 'y*'), yes('e', 'y'), maybe('m', 'x', 'y')],
+    }
+    const stage1 = {
+      tables: [
+        { gameId: 'x', playerIds: ['a', 'b', 'c'] },
+        { gameId: 'y', playerIds: ['d', 'e'] },
+      ],
+      score: { rankSum: 5, deviation: 1, unrankedSeats: 0, total: 6.5 },
+    }
+    expect(await highsStage2Solver.solve(input, stage1)).toEqual(bruteForceStage2(input, stage1))
+  })
+})
+
 // The solver as shipped. Its properties run 100 inputs of up to 16 Yes players through HiGHS, which
 // takes a few seconds per property, hence the timeout.
 solverContract('HiGHS', highsSolver, {
@@ -79,6 +99,23 @@ solverContract('HiGHS, two players per tie-break pass', createHighsSolver({ maxP
 stage2Contract('HiGHS', highsSolver, highsStage2Solver, {
   shape: { maxYesPlayers: 16, maxDecoyGames: 4, maxMaybePlayers: 8 },
   numRuns: 100,
+  compareWithOracle: true,
+  timeoutMs: 60_000,
+})
+
+// The softened re-solve as shipped, on inputs the hard rules often have no plan for, and checked
+// against the brute-force pair on inputs it can enumerate.
+softenedContract('HiGHS', highsSolver, highsStage2Solver, {
+  shape: { maxYesPlayers: 12, maxGames: 5, maxMaybePlayers: 4 },
+  numRuns: 100,
+  compareWithOracle: true,
+  timeoutMs: 60_000,
+})
+
+// Capped at two players a pass, so the softened model's passes cross block boundaries too.
+softenedContract('HiGHS, two players per tie-break pass', createHighsSolver({ maxPlayersPerPass: 2 }), highsStage2Solver, {
+  shape: SOFTENED_ORACLE_SHAPE,
+  numRuns: 50,
   compareWithOracle: true,
   timeoutMs: 60_000,
 })

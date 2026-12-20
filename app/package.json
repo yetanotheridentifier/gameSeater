@@ -9,6 +9,7 @@
     "icons": "pwa-assets-generator"
   },
   "dependencies": {
+    "@gameseater/core": "*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
