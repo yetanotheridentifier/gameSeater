@@ -232,10 +232,14 @@ counter in D1 would spend D1 rows written on every request, the very allowance a
 trying to use up, and a Durable Object adds requests and storage to another metered service.
 No charge for the binding appears in Cloudflare's Workers pricing, and a call to it is part of a
 Worker request that is already counted. Its counts are approximate: kept per Cloudflare location and eventually consistent,
-so a burst can pass the limit slightly before it bites. That suits abuse control, which needs an order
-of magnitude, not an exact count. Only 10 and 60 second periods exist, so the limits bound bursts,
-not daily totals. At the limits above, one IP can make at most 86,400 writes a day, close to D1's
-100,000 rows written, so the per-minute limits alone do not protect the daily allowance against a
+and in practice loose. Measured against the deployed preview Worker from one IP (London): about 210
+writes sent one after another over roughly a minute were all let through, and of 400 sent 20 at a
+time, 8 were refused with 429. Locally, and in the tests, the count is exact. So the deployed limit
+stops a sustained flood from one IP or player, not a few hundred writes; it is a speed bump, and the
+other controls below carry the rest. A strict count would need a Durable Object per key, which adds
+requests and storage on another metered service. Only 10 and 60 second periods exist, so the limits bound bursts,
+not daily totals. Even counted exactly, the limits above allow one IP 86,400 writes a day, close to
+D1's 100,000 rows written, so the per-minute limits alone do not protect the daily allowance against a
 determined script: Turnstile on player and group creation stops scripts making identities cheaply,
 the per-player limit holds each identity to 20 writes a minute, and the daily limit failing closed
 (no bill, back at midnight UTC) is the backstop. Expected use (requirements.md: about 40 players, a
