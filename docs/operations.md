@@ -103,6 +103,12 @@ are idempotent (`CREATE ... IF NOT EXISTS`, `INSERT OR REPLACE`), so it is safe 
 with those two headers acts as that player against the local Worker (an example is in the file).
 The secrets are public test values and exist only in local databases.
 
+`0002_groups.sql` loads two groups of those players: Thursday Games (`...000000000101`, nine members,
+admins Jim B and Priya R, join code `seedthursdaygame`) and Sunday Boardgamers (`...000000000102`, six
+members, admin Hana J, join code `seedsundaygames2`), plus one unused creation code,
+`seedcreationcode`, which seeding again makes unused again. The local invite links are in the file.
+These codes too are public test values for local databases only.
+
 To use the app as one of them, set the player in the browser's localStorage under
 `gameseater.player`, for example
 `{"id":"00000000-0000-4000-8000-000000000002","secret":"5eed0000000000000000000000000002","displayName":"Sam K","registered":true}`,
@@ -200,6 +206,32 @@ device. The e2e builds use the always-passes test site key (`playwright.config.t
 uses the test site key and the test secret, so registering locally calls Cloudflare's Siteverify and
 needs a connection.
 
+## Group creation codes
+
+A group can only be made with a single-use creation code, which the owner issues from a terminal; there
+is no admin screen. Sign Wrangler in once as the Cloudflare account owner (`npx wrangler login` in
+`worker/`), then from the repo root:
+
+```sh
+npm run creation-code -- --env production       # or --env preview, or --local
+```
+
+`scripts/creation-code.mjs` makes 16 random characters, stores only their SHA-256 in the chosen
+database's `creation_codes` table (`wrangler d1 execute --remote`), and prints the code once, in groups
+of four (`abcd-efgh-2345-67ab`). Wrangler's own output goes to stderr, so stdout holds only the code.
+Send the code to the person who will make the group and do not keep it: it is not stored anywhere
+else, it works once, and the case, spaces and hyphens do not matter when it is typed. Never put a code
+in the repo, an issue or a log.
+
+To see which codes are unused (by date only), or to withdraw one that was sent by mistake, in `worker/`:
+
+```sh
+npx wrangler d1 execute DB --env production --remote \
+  --command "SELECT created_at, used_at, group_id FROM creation_codes ORDER BY created_at"
+npx wrangler d1 execute DB --env production --remote \
+  --command "DELETE FROM creation_codes WHERE used_at IS NULL AND created_at = '<created_at from above>'"
+```
+
 ## Rate limits
 
 The Worker's write rate limits are `ratelimits` bindings in `worker/wrangler.jsonc`, one pair per
@@ -207,11 +239,11 @@ environment; what they limit and why is in `security.md`. Each has a `namespace_
 our choosing that must be unique within the Cloudflare account (other projects in the account must
 not reuse these):
 
-| Environment | `IP_WRITE_LIMIT` | `PLAYER_WRITE_LIMIT` |
-| --- | --- | --- |
-| Local and tests | `37001` | `37002` |
-| Preview | `37011` | `37012` |
-| Production | `37021` | `37022` |
+| Environment | `IP_WRITE_LIMIT` | `PLAYER_WRITE_LIMIT` | `JOIN_LIMIT` |
+| --- | --- | --- | --- |
+| Local and tests | `37001` | `37002` | `37003` |
+| Preview | `37011` | `37012` | `37013` |
+| Production | `37021` | `37022` | `37023` |
 
 Changing a limit is a change to `wrangler.jsonc` and takes effect with the next Worker deploy. Locally,
 Wrangler counts each key per minute the same way.

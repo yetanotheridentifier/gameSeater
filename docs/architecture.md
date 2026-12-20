@@ -33,7 +33,37 @@ letters and digits of any script with their accents, spaces, and `.`, `'`, `’`
 the same name when their name keys match: lower-cased, with everything but letters and digits removed
 (`nameKey` in `packages/core/src/identity.ts`, which suggestions will use too). A matching name is a
 warning, never a refusal (FR-ID-3). The welcome screen shows it when it knows the group being joined
-(`Welcome`'s `group` prop); the invite flow that supplies the group arrives with groups.
+(`Welcome`'s `group` prop), which the invite flow fills from `POST /groups/invite`.
+
+## Groups
+
+A group is made with a single-use creation code the owner issues (`npm run creation-code`,
+`operations.md`); its maker becomes its admin. Members join with the group's invite link,
+`/join#g=<groupId>&c=<code>`: the code sits in the fragment, which the browser never sends to a server,
+and the app posts it in a request body. Creation and join codes are 16 random base32 characters (80
+bits, `codeSchema` in `packages/core/src/groups.ts`), typed in any case with spaces or hyphens; the
+database keeps only their SHA-256.
+
+The invite flow (`app/src/App.tsx`): on `/join` the app reads the fragment, replaces the address with
+`/` so the code leaves the history, and asks the server whether the code is current
+(`POST /groups/invite`). A refused code, or a link missing a part, shows S16 ("This invite link no
+longer works"), which names no group. Otherwise a visitor with no identity goes through Welcome, with
+the group's name and members' names for the duplicate-name warning; then a player who is already a
+member lands on the group, and anyone else sees S4 (the group's name and member count, Join or Not now).
+
+Since the server keeps only hashes, a member can share the invite link only with a code their device
+has seen: the one it joined with, or the one the server sent when the player created the group or
+rotated its code. The device keeps each with the time the server says it was issued
+(`app/src/groups/inviteCodes.ts`, localStorage `gameseater.inviteCodes`), and S13 offers Share invite
+link only while that matches the group's `codeIssuedAt`. A member whose code the admin has since
+replaced sees no Share row until they open the new link.
+
+An admin can rename the group (API only, no screen), make a new invite link, make another member
+admin (there can be several), and remove a member. Removal is not a ban: a removed member can rejoin
+with a current link, so the admin rotates the code to keep them out. Any member can leave, except
+the last admin while others remain (409 `last-admin`), so a group always has an admin. Deleting a
+player takes them out of every group. Groups have no organiser role: the organiser is the member who
+made a night.
 
 ## Data model
 
@@ -56,6 +86,24 @@ player keeps a valid reference (the spec shows such a player as "Former player")
 the hash are erased and the ID can never be registered or used again. The spec's `recovery_hash` column is not there yet: it comes with
 recovery codes.
 
+### `creation_codes`, `groups`, `memberships` (`worker/migrations/0003_groups.sql`)
+
+| Table | Column | Notes |
+| --- | --- | --- |
+| `creation_codes` | `code_hash TEXT PRIMARY KEY` | SHA-256 of the code, 64 hex digits |
+| | `created_at`, `used_at` | `used_at` is `NULL` until redeemed |
+| | `used_by`, `group_id` | The player who redeemed it and the group it made; set together with `used_at` (table `CHECK`) |
+| `groups` | `id TEXT PRIMARY KEY` | The client's UUIDv4 |
+| | `name` | 2 to 40 characters |
+| | `join_code_hash` | SHA-256 of the current join code, unique; rotating replaces it |
+| | `join_code_set_at` | When the current code was made (the API's `codeIssuedAt`) |
+| | `created_by`, `created_at` | |
+| `memberships` | `(group_id, player_id)` primary key | |
+| | `role` | `admin` or `member` |
+| | `joined_at`, `removed_at` | A member has `removed_at` `NULL`; leaving and removal set it, joining again clears it |
+
+An index on `memberships (player_id)` for current members serves the "my groups" list.
+
 ## API
 
 Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`, see
@@ -66,7 +114,16 @@ Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`
 | --- | --- | --- | --- |
 | `GET /health` | Anyone | | 200 `{ "ok": true }` |
 | `POST /players` | Anyone with a Turnstile token | `{ "displayName" }`, identity in the headers, the widget's token in `X-Turnstile-Token` | 201 `{ "id", "displayName" }`; 200 with the player as first registered when the same ID and secret register again (with a fresh token); 400 for missing or malformed identity headers or body; 403 `turnstile` when the token is missing or fails; 409 when the ID is registered with another secret, or was deleted |
-| `PATCH /players/:playerId` | The player themself | `{ "displayName" }` to rename, or `{ "delete": true }` | 200 `{ "id", "displayName" }` after a rename; 204 after a delete; 400 for a bad body; 401 without a live player's identity; 404 when `:playerId` is not the caller |
+| `PATCH /players/:playerId` | The player themself | `{ "displayName" }` to rename, or `{ "delete": true }` | 200 `{ "id", "displayName" }` after a rename; 204 after a delete, which also takes the player out of every group; 400 for a bad body; 401 without a live player's identity; 404 when `:playerId` is not the caller |
+| `GET /groups` | Any player | | 200 `[{ "id", "name", "memberCount", "role" }]`, the caller's groups by name |
+| `POST /groups` | Any player with a Turnstile token | `{ "id", "name", "creationCode" }`, token in `X-Turnstile-Token` | 201 `{ "group", "joinCode" }` (the group as `GET /groups/:groupId` gives it); 200 with a fresh join code when the same player retries the same group; 403 `creation-code` for a code never issued or already used; 403 `turnstile`; 409 `id-taken` |
+| `POST /groups/invite` | Anyone holding the code | `{ "groupId", "code" }` | 200 `{ "id", "name", "memberNames" }`; 404 for a wrong, old or unknown code; 429 past 10 code checks a minute from one IP |
+| `POST /groups/join` | Any player holding the code | `{ "groupId", "code" }` | 200 with the group; a member stays as they are, a removed member rejoins as a member; 404 and 429 as above |
+| `GET /groups/:groupId` | Members | | 200 `{ "id", "name", "role", "codeIssuedAt", "members": [{ "id", "displayName", "role" }] }` |
+| `PATCH /groups/:groupId` | Admins | One of `{ "name" }`, `{ "rotateCode": true }`, `{ "removeMember": playerId }`, `{ "makeAdmin": playerId }` | 200 with the group, or `{ "group", "joinCode" }` after a rotation; 403 for a member who is not an admin; 404 when the target is not a member; 409 `last-admin` when the last admin removes themself while others remain |
+| `POST /groups/:groupId/leave` | Members | | 204; 409 `last-admin` as above |
+
+Every `/groups/:groupId` path answers 404 to a non-member, a removed member and an unknown group alike.
 
 No response carries the secret or its hash. Every endpoint can also answer:
 
