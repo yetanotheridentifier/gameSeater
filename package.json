@@ -20,9 +20,11 @@
     "typecheck": "npm run types:check --workspace worker && tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
+    "e2e": "playwright test",
     "check": "npm run lint && npm run typecheck && npm test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "oxlint": "^1.97.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

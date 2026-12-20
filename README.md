@@ -56,9 +56,10 @@ Setup from a clone is below. Day to day:
 npm run dev       # migrations, then the app (:5173) and the Worker with local D1 (:8787)
 npm run seed      # load worker/seeds into the local database
 npm run check     # lint, typecheck and every test: the same gate CI runs
+npm run e2e       # Playwright on a mobile viewport, against the built app (not part of check)
 ```
 
-CI (`.github/workflows/ci.yml`) runs `npm ci` and `npm run check` on every pull request and push to `main`.
+CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm run check` and `npm run e2e` on every pull request and push to `main`.
 Deploys to Cloudflare Pages and Workers, D1 migrations, and the secrets they need, are in
 [docs/operations.md](docs/operations.md).
 
@@ -66,6 +67,7 @@ Deploys to Cloudflare Pages and Workers, D1 migrations, and the secrets they nee
 | --- | --- |
 | `npm run dev:app` | the app alone, without the Worker or migrations |
 | `npm test` | every workspace's tests, once (`npm run test:watch` to keep watching) |
+| `npm run e2e` | the end-to-end tests; first `npx playwright install chromium`, plus `sudo npx playwright install-deps chromium` for system libraries on WSL2 (see [docs/operations.md](docs/operations.md)) |
 | `npm run lint` | oxlint over the whole repo |
 | `npm run typecheck` | `tsc -b` over every workspace, after checking the Worker's generated types are current |
 | `npm run types --workspace worker` | regenerates `worker/worker-configuration.d.ts` after a change to `worker/wrangler.jsonc` |

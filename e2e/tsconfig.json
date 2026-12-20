@@ -1,0 +1,11 @@
+{
+  // The Playwright tests and their config. The tests run in Node, and the callbacks passed to
+  // page.evaluate run in the page, so both Node and DOM types are needed.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../node_modules/.tmp/e2e.tsbuildinfo",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"]
+  },
+  "include": [".", "../playwright.config.ts"]
+}
