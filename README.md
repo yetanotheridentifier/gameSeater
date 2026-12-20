@@ -24,6 +24,7 @@ npm run check     # lint, typecheck and every test: the same gate CI runs
 ```
 
 CI (`.github/workflows/ci.yml`) runs `npm ci` and `npm run check` on every pull request and push to `main`.
+Deploys to Cloudflare Pages, and the secrets they need, are in [docs/operations.md](docs/operations.md).
 
 | Script | Does |
 | --- | --- |
