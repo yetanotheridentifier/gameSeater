@@ -158,16 +158,28 @@ function buildStage1Model(input: OptimiserInput, highs: Highs): ChoiceModel {
 interface Solved {
   /** Each player's choice, as a position 0 to W - 1 in tie-break order. */
   positions: number[]
-  /** Every column's value, kept to start the next pass from. */
+  /** Every column's value, to start the next pass from. */
   colValue: Float64Array
 }
 
-/** Runs the model; undefined when it is infeasible. */
-function run(model: Model, P: number, W: number): Solved | undefined {
+/**
+ * Runs the model; undefined when it is infeasible, 'stale' when the solution read back is not the
+ * one HiGHS found. `colCost` is the model's current cost vector.
+ *
+ * The solution read back must have the objective HiGHS reports: a run given a MIP start has been seen
+ * to report the better objective it found but hand back the start. On HiGHS's own solution the two
+ * agree to rounding; a different solution differs by at least 1, as tie-break objectives are
+ * integers.
+ */
+function run(model: Model, P: number, W: number, colCost: ArrayLike<number>): Solved | 'stale' | undefined {
   const { modelStatus } = model.run()
   if (modelStatus === INFEASIBLE) return undefined
   if (modelStatus !== OPTIMAL) throw new Error(`HiGHS ended with model status ${modelStatus}`)
   const colValue = model.getSolution().colValue
+  const reported = Number(model.info.get('objective_function_value'))
+  let read = 0
+  for (let col = 0; col < colCost.length; col++) read += (colCost[col] ?? 0) * (colValue[col] ?? 0)
+  if (Math.abs(read - reported) > 1e-3) return 'stale'
   const positions = Array.from({ length: P }, (_, p) => {
     for (let w = 0; w < W; w++) if ((colValue[p * W + w] ?? 0) > 0.5) return w
     throw new Error(`HiGHS gave player ${p} no position`)
@@ -203,8 +215,7 @@ export interface HighsSolverOptions {
  * block the cost w · W^(last - q) for taking position w, so the cheapest solution is the
  * lexicographically smallest list of the block's positions (base-W digits compare as the list does).
  * The block is then fixed where the pass put it, and the next block goes. A block already all at
- * position 0 needs no pass, and each pass starts from the previous solution, which still meets every
- * constraint.
+ * position 0 needs no pass.
  */
 function solveLexicographic(
   highs: Highs,
@@ -214,8 +225,10 @@ function solveLexicographic(
 ): number[] | undefined {
   return highs.withModel(data, (model) => {
     model.options.set(OPTIONS)
-    let solved = run(model, P, W)
-    if (!solved) return undefined
+    const initial = run(model, P, W, data.colCost)
+    if (initial === 'stale') throw new Error('HiGHS handed back a solution it did not find')
+    if (!initial) return undefined
+    let solved = initial
 
     const best = totalOf(solved.positions)
     const objective: number[] = []
@@ -227,6 +240,9 @@ function solveLexicographic(
       values: objective.map((col) => data.colCost[col] ?? 0),
     })
     model.changeColsCost({ kind: 'range', from: 0, to: data.numCols - 1 }, new Float64Array(data.numCols))
+    // With presolve, HiGHS has been seen to call a tie-break pass optimal at a worse objective than a
+    // feasible plan reaches, so the passes run without it.
+    model.options.set({ presolve: 'off' })
 
     const k = playersPerPass(W, P, options.maxPlayersPerPass ?? Infinity)
     for (let first = 0; first < P; first += k) {
@@ -238,9 +254,18 @@ function solveLexicographic(
           const weight = W ** (last - q)
           for (let w = 0; w < W; w++) costs[(q - first) * W + w] = w * weight
         }
+        const passCost = new Float64Array(data.numCols)
+        passCost.set(costs, first * W)
+        // Started from the previous plan, which still meets every row. If HiGHS hands that start
+        // back instead of the solution it found, the pass runs again with no start.
         model.changeColsCost(block, costs)
         model.setSolution({ colValue: solved.colValue })
-        const next = run(model, P, W)
+        let next = run(model, P, W, passCost)
+        if (next === 'stale') {
+          model.changeColsCost(block, costs)
+          next = run(model, P, W, passCost)
+        }
+        if (next === 'stale') throw new Error('HiGHS handed back a solution it did not find')
         if (!next) throw new Error('HiGHS lost the optimal solution in a tie-break pass')
         solved = next
         model.changeColsCost(block, new Float64Array(costs.length))
