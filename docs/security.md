@@ -82,6 +82,35 @@ can call the API from anywhere, which is why every endpoint authorises the calle
 The app's CSP has `connect-src 'self'` until the front end calls the API, at which point the
 production Worker's workers.dev origin is added to `connect-src` in `app/public/_headers`.
 
+## Authorisation matrix
+
+Every API endpoint has one row in `matrix` in `worker/src/authMatrix.ts`, the only place rows are
+declared. A row names the method and path as registered with Hono, its access (`public` or
+`members`), and the status expected for each caller: anonymous, non-member, member, organiser, admin
+and removed member. The type requires a status for every caller, so a row cannot leave one out.
+
+- `worker/src/authMatrix.test.ts` runs every row as every caller against the Worker in the local
+  Workers runtime, with a local D1 database and the migrations applied. Each caller kind has a setup
+  function in `callerSetups` that makes its identity headers and the values for the row's path
+  parameters, afresh for every case.
+- `worker/src/authMatrixCoverage.test.ts` reads the routes the Worker actually registers
+  (`inspectRoutes` from `hono/dev`) and fails naming any method and path with no row, and any row
+  whose route does not exist. Only middleware registered with `use` is skipped; a route registered
+  with `all` is always reported, because no row can cover every method. The same file checks the
+  rows themselves: no route has two rows, a `public` row expects the same status from every caller,
+  and a `members` row gives a non-member 404, never 403. Tests on small fixture apps pin each of
+  these checks.
+
+Both run in `npm run check`, so CI's `check` job fails on a missing row.
+
+No players, groups or roles exist yet, so every identified caller presents a well-formed player ID
+and secret the server never issued. That is enough for public rows, where identity must make no
+difference; each identified caller's setup becomes a real fixture as those endpoints arrive.
+
+| Endpoint | Access | Anonymous | Non-member | Member | Organiser | Admin | Removed member |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `GET /health` | public | 200 | 200 | 200 | 200 | 200 | 200 |
+
 ## Turnstile
 
 `verifyTurnstile` in `worker/src/turnstile.ts` checks a Turnstile token with Cloudflare's Siteverify,
