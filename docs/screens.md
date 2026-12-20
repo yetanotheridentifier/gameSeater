@@ -41,7 +41,7 @@ Shared states (offline, rate-limited, daily limit reached, empty lists) apply ac
 
 ## Navigation map
 
-*Diagram: Night detail is the hub for every night task (navigation map · 16 screens, 3 tabs)*
+*The navigation map diagram lives in the [source doc](https://claude.ai/artifact/1bNGx7RuUAGGswioRZbcjy); the [clickable prototype](https://claude.ai/artifact/BHv8se69Gmovz7JqpDewmR) shows the same routes.*
 
 Onboarding runs once, then the tabs appear. Every night task branches from S6, and the invite link enters the Groups tab at S4. S16 (link not available) can appear from either link and is left off the map.
 
