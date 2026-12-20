@@ -1,0 +1,10 @@
+{
+  // The root's own config files.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.config.tsbuildinfo",
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["vitest.config.ts"]
+}
