@@ -1,0 +1,11 @@
+{
+  // No DOM and no Workers types: core runs in the browser, a Web Worker and a Cloudflare Worker
+  // alike, so it may use only what the language itself provides.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../../node_modules/.tmp/core.tsbuildinfo",
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["src"]
+}

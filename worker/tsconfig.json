@@ -1,0 +1,11 @@
+{
+  // WebWorker gives the fetch API types (Request, Response) the Worker uses. The generated
+  // Cloudflare types replace it once the Worker has a wrangler config and bindings.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../node_modules/.tmp/worker.tsbuildinfo",
+    "lib": ["ES2023", "WebWorker"],
+    "types": []
+  },
+  "include": ["src"]
+}

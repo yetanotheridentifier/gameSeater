@@ -1,2 +1,33 @@
 # gameSeater
 PWA for organising game nights: suggest games, rank preferences, and seat players at tables.
+
+The requirements, architecture and screen designs are in [docs/](docs/).
+
+## Layout
+
+An npm workspaces monorepo:
+
+| Folder | What it is |
+| --- | --- |
+| `app/` | The PWA: React, TypeScript, Vite, Tailwind and vite-plugin-pwa |
+| `worker/` | The API: a Cloudflare Worker using Hono |
+| `packages/core/` | Shared logic in pure TypeScript, with no Cloudflare, Hono or React imports |
+
+## Development
+
+Needs Node 24 (see `.nvmrc`).
+
+```sh
+npm ci            # install every workspace from the lockfile
+npm run dev       # the app at http://localhost:5173
+npm run check     # lint, typecheck and every test: the same gate CI runs
+```
+
+| Script | Does |
+| --- | --- |
+| `npm test` | every workspace's tests, once (`npm run test:watch` to keep watching) |
+| `npm run lint` | oxlint over the whole repo |
+| `npm run typecheck` | `tsc -b` over every workspace |
+| `npm run build` | the production app into `app/dist` |
+| `npm run preview` | serves `app/dist` at http://localhost:4173, where the app can be installed |
+| `npm run icons --workspace app` | regenerates the app icons from `app/public/icon.svg` |

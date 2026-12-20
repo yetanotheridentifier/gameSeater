@@ -1,0 +1,10 @@
+{
+  // The app's build config and the PWA manifest it imports.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../node_modules/.tmp/app.node.tsbuildinfo",
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["vite.config.ts", "pwa.ts", "pwa.test.ts", "pwa-assets.config.ts"]
+}
