@@ -4,8 +4,7 @@
   // environments; deploy.yml always passes `--env`. See docs/operations.md.
   //
   // `vars` and `d1_databases` are not inherited from the top level, so each environment states them.
-  // The two REPLACE_WITH_ values are placeholders until the D1 databases exist: replace each with the
-  // ID that `wrangler d1 create <database_name>` prints. Local runs accept them as they are.
+  // Database IDs are not secret.
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "gameseater-api-local",
   "main": "src/index.ts",
@@ -45,7 +44,7 @@
         {
           "binding": "DB",
           "database_name": "gameseater-preview",
-          "database_id": "REPLACE_WITH_PREVIEW_DATABASE_ID",
+          "database_id": "bc14a876-9bd9-4703-a5a6-c9548f582407",
           "migrations_dir": "migrations",
         },
       ],
@@ -61,7 +60,7 @@
         {
           "binding": "DB",
           "database_name": "gameseater-production",
-          "database_id": "REPLACE_WITH_PRODUCTION_DATABASE_ID",
+          "database_id": "8099e58a-343f-42f2-9910-eedff4e48aaa",
           "migrations_dir": "migrations",
         },
       ],

@@ -107,9 +107,10 @@ runs sudo itself).
 Done once, by the account owner, in the Cloudflare account that holds gameSeater:
 
 1. Create the databases: in `worker/`, `npx wrangler d1 create gameseater-preview` and
-   `npx wrangler d1 create gameseater-production`. Each prints a `database_id`: put them in
-   `worker/wrangler.jsonc` in place of `REPLACE_WITH_PREVIEW_DATABASE_ID` and
-   `REPLACE_WITH_PRODUCTION_DATABASE_ID`, by pull request. Database IDs are not secret.
+   `npx wrangler d1 create gameseater-production`. Each prints a `database_id`, which goes in that
+   environment's `d1_databases` entry in `worker/wrangler.jsonc`, by pull request. Database IDs are not
+   secret. Both databases exist (region WEUR) and their IDs are in `wrangler.jsonc`; recreating one
+   means a new ID in the same place.
 2. Create the Pages project `gameseater` (direct upload, production branch `main`).
 3. Create the API token and set the secret and variable below.
 4. Merge, or re-run the latest deploy on `main`, and approve the `production` deployment.
