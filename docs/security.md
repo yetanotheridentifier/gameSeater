@@ -108,6 +108,9 @@ The widget script is not on any page yet. When it is, the CSP gains
   schedule.
 - **Secret scanning and push protection** are on for the repository (a repository setting, not a file).
   A push containing a recognised secret is rejected.
+- **CodeQL code scanning** runs with GitHub's default setup (a repository setting, not a workflow
+  file): the default query suite over JavaScript/TypeScript and the GitHub Actions workflows, on every
+  pull request, on pushes to `main` and weekly. Findings appear under the repository's Security tab.
 - GitHub Actions are pinned to commit SHAs and every workflow declares least-privilege `permissions:`.
 - The Turnstile secret key is a Worker secret, set on each Worker in Cloudflare and held nowhere in
   GitHub; locally it is Cloudflare's test secret in the gitignored `worker/.dev.vars`.
@@ -117,3 +120,9 @@ The widget script is not on any page yet. When it is, the CSP gains
   permissions to an account (Workers permissions can also be narrowed to named, existing Workers), so
   a token in an account that also holds other projects can reach their Pages projects and D1
   databases. Only an account holding nothing but gameSeater confines it fully.
+
+## Accepted risks
+
+| Risk | Why it is accepted | Revisit when |
+| --- | --- | --- |
+| Dependabot alerts for `minimatch` (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) and `glob` (GHSA-c6wh-w8c3-cv3g), all medium | Development-only: they arrive through `vite-plugin-pwa`'s `workbox-build` (`glob` 11, and `filelist` via `ejs` and `jake`), which runs at build time over the repository's own files and never ships to users. Dependabot cannot update them because those packages pin conflicting ranges. The alerts are dismissed as tolerable risk. | `vite-plugin-pwa` or `workbox-build` moves to fixed versions, or either package reaches code that runs in the app or the Worker |
