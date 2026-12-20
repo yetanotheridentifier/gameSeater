@@ -53,8 +53,10 @@ jobs:
         run: npm ci
       # A pull request's preview also builds the optimiser dev page (/dev); production never does.
       # The preview talks to the preview Worker; production to the production Worker (app/src/api.ts).
+      # Both use the one Turnstile widget, whose public site key is a repository variable.
       - if: env.HAS_TOKEN == 'true'
         env:
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           VITE_DEV_PAGE: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
           VITE_API_URL: ${{ github.event_name == 'pull_request' && 'https://gameseater-api-preview.dmgctrl.workers.dev' || 'https://gameseater-api.dmgctrl.workers.dev' }}
         run: npm run build

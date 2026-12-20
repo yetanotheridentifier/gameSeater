@@ -20,6 +20,9 @@ export const PREVIEW_URL = `http://localhost:${PREVIEW_PORT}`
 
 const wrangler = 'npx --no-install wrangler'
 
+/** https://developers.cloudflare.com/turnstile/troubleshooting/testing/ */
+const TURNSTILE_TEST_SITE_KEY = '1x00000000000000000000AA'
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
@@ -41,8 +44,11 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      // The production build, served from the Pages emulator.
+      // The production build, served from the Pages emulator. Built with Cloudflare's always-passes
+      // Turnstile test site key in place of the real one deploy.yml passes, so the real widget loads
+      // under the production CSP and hands over the dummy token without interaction.
       command: `npm run build && ${wrangler} pages dev app/dist --port ${APP_PORT}`,
+      env: { VITE_TURNSTILE_SITE_KEY: TURNSTILE_TEST_SITE_KEY },
       url: APP_URL,
       reuseExistingServer: !process.env.CI,
       timeout: 180_000,
@@ -50,7 +56,7 @@ export default defineConfig({
     {
       // The preview build, as pull requests deploy it: the production build plus the dev page.
       command: `npm run build --workspace app -- --outDir dist-preview && ${wrangler} pages dev app/dist-preview --port ${PREVIEW_PORT}`,
-      env: { VITE_DEV_PAGE: 'true' },
+      env: { VITE_DEV_PAGE: 'true', VITE_TURNSTILE_SITE_KEY: TURNSTILE_TEST_SITE_KEY },
       url: PREVIEW_URL,
       reuseExistingServer: !process.env.CI,
       timeout: 180_000,

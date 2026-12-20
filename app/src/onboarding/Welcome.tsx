@@ -3,11 +3,15 @@ import { useRef, useState, type FormEvent } from 'react'
 import { ApiError, type Api } from '../api.ts'
 import { Info, Mark } from '../icons.tsx'
 import { clearPlayer, loadPlayer, newCredentials, savePlayer, type StoredPlayer } from '../player.ts'
+import { turnstile as defaultTurnstile, type TurnstileSetup } from '../turnstile.ts'
+import TurnstileWidget from '../TurnstileWidget.tsx'
 import { primaryButton, textButton, toast } from '../ui.ts'
 import NameField from './NameField.tsx'
 
 type Props = {
   api: Pick<Api, 'registerPlayer'>
+  /** The Turnstile widget's site key and loader; tests pass a stand-in. */
+  turnstile?: TurnstileSetup
   /**
    * The group an invite link is joining, when there is one: its name heads the screen and its
    * members' names are checked for a match (FR-ID-3).
@@ -23,11 +27,14 @@ function pendingPlayer(): StoredPlayer | null {
 }
 
 /** S1, Welcome and display name. */
-export default function Welcome({ api, group, onRegistered }: Props) {
+export default function Welcome({ api, turnstile = defaultTurnstile, group, onRegistered }: Props) {
   const [name, setName] = useState(() => pendingPlayer()?.displayName ?? '')
   const [warnedKey, setWarnedKey] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [token, setToken] = useState<string | null>(null)
+  const [checkFailed, setCheckFailed] = useState(false)
+  const [resetSignal, setResetSignal] = useState(0)
   const field = useRef<HTMLInputElement>(null)
 
   const parsed = displayNameSchema.safeParse(name)
@@ -36,7 +43,7 @@ export default function Welcome({ api, group, onRegistered }: Props) {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!parsed.success || saving) return
+    if (!parsed.success || saving || !token) return
     if (duplicate !== undefined && !warning) {
       setWarnedKey(nameKey(parsed.data))
       return
@@ -48,7 +55,7 @@ export default function Welcome({ api, group, onRegistered }: Props) {
     setSaving(true)
     setFailed(false)
     try {
-      const registered = await api.registerPlayer(credentials, parsed.data)
+      const registered = await api.registerPlayer(credentials, parsed.data, token)
       const player = { ...credentials, displayName: registered.displayName, registered: true }
       savePlayer(player)
       onRegistered(player)
@@ -57,6 +64,8 @@ export default function Welcome({ api, group, onRegistered }: Props) {
       if (error instanceof ApiError && error.status === 409) clearPlayer()
       setFailed(true)
       setSaving(false)
+      // The token may have been spent: the next try needs a fresh one.
+      setResetSignal(signal => signal + 1)
     }
   }
 
@@ -83,12 +92,23 @@ export default function Welcome({ api, group, onRegistered }: Props) {
             </div>
           )}
         </NameField>
+        <TurnstileWidget
+          turnstile={turnstile}
+          onToken={setToken}
+          onFailed={() => setCheckFailed(true)}
+          resetSignal={resetSignal}
+        />
+        {checkFailed && (
+          <div role="status" className={toast}>
+            Couldn&apos;t check this device. Check your connection and reload the page.
+          </div>
+        )}
         {failed && (
           <div role="status" className={toast}>
             Couldn&apos;t save. Your changes are still here.
           </div>
         )}
-        <button type="submit" className={primaryButton} disabled={!parsed.success || saving}>
+        <button type="submit" className={primaryButton} disabled={!parsed.success || saving || !token}>
           Continue
         </button>
         {warning && (

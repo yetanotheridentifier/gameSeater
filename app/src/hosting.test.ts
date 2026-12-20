@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import headersFile from '../public/_headers?raw'
 import redirectsFile from '../public/_redirects?raw'
 import { PREVIEW_API_URL, PRODUCTION_API_URL } from './api.ts'
+import { TURNSTILE_ORIGIN } from './turnstile.ts'
 
 /**
  * Cloudflare Pages reads `_headers` and `_redirects` from the root of the build output; Vite copies
@@ -65,10 +66,15 @@ describe('_headers', () => {
       }
     })
 
-    it('loads scripts from the site only, and may compile WebAssembly for the optimiser', () => {
+    it('loads scripts from the site and Turnstile only, and may compile WebAssembly for the optimiser', () => {
       // 'wasm-unsafe-eval' lets the page and its Web Worker compile WebAssembly (HiGHS) and nothing
-      // else: eval and new Function stay blocked.
-      expect(sources('script-src')).toEqual(["'self'", "'wasm-unsafe-eval'"])
+      // else: eval and new Function stay blocked. Turnstile's script is the one third-party script
+      // the spec allows.
+      expect(sources('script-src')).toEqual(["'self'", "'wasm-unsafe-eval'", TURNSTILE_ORIGIN])
+    })
+
+    it("frames Turnstile's challenge and nothing else", () => {
+      expect(sources('frame-src')).toEqual([TURNSTILE_ORIGIN])
     })
 
     it('connects to the site and the two API Workers only', () => {

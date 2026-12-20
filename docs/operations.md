@@ -189,13 +189,32 @@ annotation on the run. When Siteverify does answer, a wrong answer still fails `
 
 The Worker reads the secret as `env.TURNSTILE_SECRET_KEY`. `worker/wrangler.jsonc` names it in
 `secrets.required` at the top level (local runs and tests), which keeps the generated types the same
-with or without a local `.dev.vars`. It is not yet named in `preview` and `production`, because there
-`wrangler deploy` refuses to run until a required secret is set on the Worker: it joins them with the
-first endpoint that checks a token, once the secret is set.
+with or without a local `.dev.vars`, and in `preview` and `production`, where `wrangler deploy`
+refuses to run until the secret is set on that Worker. The Worker tests set the always-passes test
+secret themselves and answer Siteverify locally (`worker/src/testWorker.ts`).
 
-A production build with no `VITE_TURNSTILE_SITE_KEY` has no site key at all rather than the test key.
-The widget is not yet on any page, and `deploy.yml` does not yet pass the variable to the build: both
-arrive with the first screen that shows the widget.
+`deploy.yml` passes the `TURNSTILE_SITE_KEY` variable to every build as `VITE_TURNSTILE_SITE_KEY`, so
+production and previews render the real widget. A production build with no `VITE_TURNSTILE_SITE_KEY`
+has no site key at all rather than the test key, and its Welcome screen says it cannot check the
+device. The e2e builds use the always-passes test site key (`playwright.config.ts`). `npm run dev`
+uses the test site key and the test secret, so registering locally calls Cloudflare's Siteverify and
+needs a connection.
+
+## Rate limits
+
+The Worker's write rate limits are `ratelimits` bindings in `worker/wrangler.jsonc`, one pair per
+environment; what they limit and why is in `security.md`. Each has a `namespace_id`, an integer of
+our choosing that must be unique within the Cloudflare account (other projects in the account must
+not reuse these):
+
+| Environment | `IP_WRITE_LIMIT` | `PLAYER_WRITE_LIMIT` |
+| --- | --- | --- |
+| Local and tests | `37001` | `37002` |
+| Preview | `37011` | `37012` |
+| Production | `37021` | `37022` |
+
+Changing a limit is a change to `wrangler.jsonc` and takes effect with the next Worker deploy. Locally,
+Wrangler counts each key per minute the same way.
 
 ## Secrets and variables
 
@@ -207,7 +226,7 @@ Environments), apart from Worker secrets, which live on the Worker in Cloudflare
 | `CLOUDFLARE_API_TOKEN` | secret in the `preview` and `production` environments | A Cloudflare API token, permissions below | `deploy.yml` |
 | `CLOUDFLARE_ACCOUNT_ID` | repository variable | The Cloudflare account ID (not secret); setting it switches the deploy jobs on | `deploy.yml` |
 | `TURNSTILE_SECRET_KEY` | Worker secret on `gameseater-api-preview` and `gameseater-api` (set with `wrangler secret put`, not in GitHub); `worker/.dev.vars` locally | The Turnstile widget's secret key | `worker/src/turnstile.ts` |
-| `TURNSTILE_SITE_KEY` | repository variable | The Turnstile widget's site key (public), built in as `VITE_TURNSTILE_SITE_KEY` | `app/src/turnstile.ts`, once `deploy.yml` passes it to the build |
+| `TURNSTILE_SITE_KEY` | repository variable | The Turnstile widget's site key (public), built in as `VITE_TURNSTILE_SITE_KEY` | `deploy.yml`, then `app/src/turnstile.ts` |
 
 The token is the account API token `gameSeater-deploy` (Manage Account, Account API Tokens), with no
 IP filter (GitHub's runners have no fixed address), expiring on 2027-12-20. It has two policies:

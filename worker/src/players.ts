@@ -6,6 +6,7 @@ import { registerPlayerBodySchema, updatePlayerBodySchema, type PlayerView } fro
 import { Hono } from 'hono'
 import { parseBody } from './body.ts'
 import { hashSecret, presentedIdentity, requirePlayer, secretMatches, type PlayerVariables } from './identity.ts'
+import { refuseWithoutTurnstile } from './turnstile.ts'
 
 export const players = new Hono<{ Bindings: Env; Variables: PlayerVariables }>()
 
@@ -19,8 +20,9 @@ players.post('/players', async c => {
   if (!identity) return c.json({ error: 'identity' }, 400)
   const body = await parseBody(c, registerPlayerBodySchema)
   if (!body.ok) return body.response
-  // Turnstile verification of player creation (verifyTurnstile, ./turnstile.ts) belongs here, before
-  // anything is written. It is not enforced yet: see docs/security.md.
+  // Turnstile last, once the request is otherwise valid: checking spends the token.
+  const refused = await refuseWithoutTurnstile(c)
+  if (refused) return refused
 
   const { displayName } = body.data
   const inserted = await c.env.DB.prepare(

@@ -5,6 +5,7 @@
  */
 import { playerIdSchema, playerSecretSchema } from '@gameseater/core'
 import type { Context, MiddlewareHandler } from 'hono'
+import { isWrite, playerMayWrite, rateLimited } from './limits.ts'
 
 export const PLAYER_ID_HEADER = 'X-Player-Id'
 export const PLAYER_SECRET_HEADER = 'X-Player-Secret'
@@ -54,10 +55,14 @@ export async function authenticate(db: D1Database, c: Context): Promise<Identity
 
 export type PlayerVariables = { player: Identity }
 
-/** Lets the request through only with a live player's identity, which handlers read as `c.var.player`. */
+/**
+ * Lets the request through only with a live player's identity, which handlers read as `c.var.player`.
+ * A write also counts against that player's rate limit (./limits.ts), and is refused with 429 over it.
+ */
 export const requirePlayer: MiddlewareHandler<{ Bindings: Env; Variables: PlayerVariables }> = async (c, next) => {
   const player = await authenticate(c.env.DB, c)
   if (!player) return c.json({ error: 'unauthorised' }, 401)
+  if (isWrite(c.req.method) && !(await playerMayWrite(c.env, player.id))) return rateLimited(c)
   c.set('player', player)
   await next()
 }

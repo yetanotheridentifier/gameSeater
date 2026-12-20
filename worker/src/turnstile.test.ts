@@ -1,5 +1,5 @@
 import { describe, expect, inject, it } from 'vitest'
-import { MAX_TOKEN_LENGTH, SITEVERIFY_URL, verifyTurnstile, type Fetcher } from './turnstile.ts'
+import { hostnameAccepted, MAX_TOKEN_LENGTH, SITEVERIFY_URL, verifyTurnstile, type Fetcher } from './turnstile.ts'
 
 /**
  * Cloudflare's published Turnstile test keys
@@ -169,5 +169,33 @@ describe.skipIf(!inject('liveSiteverify').run)('verifyTurnstile against Siteveri
   it('fails with a secret Cloudflare does not know (Siteverify answers HTTP 400)', live, async () => {
     const result = await verifyTurnstile({ secret: 'not-a-real-secret', token: DUMMY_TOKEN })
     expect(result).toEqual({ ok: false, reason: 'http-status' })
+  })
+})
+
+describe('hostnameAccepted', () => {
+  const production = ['https://gameseater.pages.dev']
+  const preview = ['https://*.gameseater.pages.dev']
+  const REAL_SECRET = '0x4AAAAAAAexampleRealSecret'
+
+  it("accepts a token solved on a site the environment's CORS allows", () => {
+    expect(hostnameAccepted(REAL_SECRET, 'gameseater.pages.dev', production)).toBe(true)
+    expect(hostnameAccepted(REAL_SECRET, '3f2a91c4.gameseater.pages.dev', preview)).toBe(true)
+  })
+
+  it.each([
+    ['another site', 'example.com', production],
+    ['a preview, in production', 'abc.gameseater.pages.dev', production],
+    ['production, in previews', 'gameseater.pages.dev', preview],
+    ['a look-alike domain', 'gameseater.pages.dev.example.com', production],
+    ['no hostname', undefined, production],
+  ])('refuses a token solved on %s', (_label, hostname, allowed) => {
+    expect(hostnameAccepted(REAL_SECRET, hostname, allowed)).toBe(false)
+  })
+
+  it("accepts the test secrets' fixed hostname, example.com, only with a test secret", () => {
+    expect(hostnameAccepted(ALWAYS_PASSES_SECRET, 'example.com', production)).toBe(true)
+    expect(hostnameAccepted(ALWAYS_PASSES_SECRET, 'gameseater.pages.dev', production)).toBe(false)
+    expect(hostnameAccepted(REAL_SECRET, 'example.com', ['https://example.com'])).toBe(true)
+    expect(hostnameAccepted(REAL_SECRET, 'example.com', production)).toBe(false)
   })
 })

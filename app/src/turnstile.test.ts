@@ -1,5 +1,40 @@
-import { describe, expect, it } from 'vitest'
-import { TEST_SITE_KEY, turnstileSiteKey } from './turnstile.ts'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createTurnstileLoader, TEST_SITE_KEY, TURNSTILE_SCRIPT_URL, turnstileSiteKey } from './turnstile.ts'
+
+describe('createTurnstileLoader', () => {
+  afterEach(() => {
+    document.head.replaceChildren()
+    delete (window as { turnstile?: unknown }).turnstile
+  })
+
+  const scripts = () => [...document.head.querySelectorAll('script')]
+
+  it("adds Cloudflare's script once, for explicit rendering, and answers with its API when it loads", async () => {
+    expect(TURNSTILE_SCRIPT_URL).toBe('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit')
+    const load = createTurnstileLoader()
+    const first = load()
+    const second = load()
+    expect(scripts()).toHaveLength(1)
+    const [script] = scripts()
+    expect(script?.src).toBe(TURNSTILE_SCRIPT_URL)
+    expect(script?.async).toBe(true)
+
+    const fake = { render: () => 'widget', reset: () => {}, remove: () => {} }
+    ;(window as { turnstile?: unknown }).turnstile = fake
+    script?.dispatchEvent(new Event('load'))
+    expect(await first).toBe(fake)
+    expect(await second).toBe(fake)
+  })
+
+  it('fails when the script cannot load, and tries again on the next call', async () => {
+    const load = createTurnstileLoader()
+    const failed = load()
+    scripts()[0]?.dispatchEvent(new Event('error'))
+    await expect(failed).rejects.toThrow()
+    void load().catch(() => {})
+    expect(scripts()).toHaveLength(1)
+  })
+})
 
 describe('turnstileSiteKey', () => {
   it("defaults to Cloudflare's always-passes test site key outside a production build", () => {
