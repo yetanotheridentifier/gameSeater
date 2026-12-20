@@ -144,8 +144,12 @@ past a deployed Worker.
 | Secret, always fails | `2x0000000000000000000000000000000AA` | Worker tests |
 | Secret, token already spent | `3x0000000000000000000000000000000AA` | Worker tests |
 
-`worker/src/turnstile.test.ts` calls the real Siteverify with the test secrets, so `npm run check`
-(locally and in CI) needs network access to `challenges.cloudflare.com`; no secret is involved.
+`worker/src/turnstile.test.ts` calls the real Siteverify with the test secrets; no secret is
+involved. These live tests are optional so that a Cloudflare outage cannot block a merge: a probe
+in `worker/src/liveSiteverify.globalSetup.ts` skips them when `challenges.cloudflare.com` cannot be
+reached within 5 seconds or answers HTTP 5xx, and when `TURNSTILE_LIVE=skip` is set. A skip is
+flagged as `Live Siteverify tests SKIPPED: <reason>` in the output and, in CI, as a warning
+annotation on the run. When Siteverify does answer, a wrong answer still fails `check`.
 
 The Worker reads the secret as `env.TURNSTILE_SECRET_KEY`. `worker/wrangler.jsonc` names it in
 `secrets.required` at the top level (local runs and tests), which keeps the generated types the same

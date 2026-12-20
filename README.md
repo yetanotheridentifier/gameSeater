@@ -29,9 +29,11 @@ You need Git and Node 24 (`.nvmrc`). Nothing else: no Cloudflare account or logi
 5. **Seed data.** `npm run seed` loads `worker/seeds/*.sql` into the local database (migrations first).
    It only ever touches the local database and is safe to run again. There are no tables yet, so
    the one seed file is a placeholder.
-6. **Check.** `npm run check` runs lint, typecheck and every test: the gate CI runs. It needs network
-   access to `challenges.cloudflare.com`, where the Turnstile tests call Siteverify with the test
-   secrets.
+6. **Check.** `npm run check` runs lint, typecheck and every test: the gate CI runs. Four Turnstile tests
+   call the real Siteverify at `challenges.cloudflare.com` with Cloudflare's test secrets. They are
+   optional: when Cloudflare cannot be reached or answers with a server error they are skipped, and
+   the run prints `Live Siteverify tests SKIPPED: <reason>` (in CI, also a warning on the run).
+   `TURNSTILE_LIVE=skip npm run check` skips them on purpose, for working offline.
 
 The local database is a SQLite file under `worker/.wrangler/` (gitignored). To start over, stop
 `npm run dev` and delete that folder.

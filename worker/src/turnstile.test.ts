@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, inject, it } from 'vitest'
 import { MAX_TOKEN_LENGTH, SITEVERIFY_URL, verifyTurnstile, type Fetcher } from './turnstile.ts'
 
 /**
@@ -144,8 +144,11 @@ describe('verifyTurnstile', () => {
 /**
  * The real Siteverify with Cloudflare's test secrets: proves the request is one Siteverify accepts
  * and its answers are read correctly. Needs network access to challenges.cloudflare.com, no secret.
+ * Optional: skipped, with a flag in the output and a CI annotation, when Cloudflare cannot be
+ * reached or answers with a server error, or when TURNSTILE_LIVE=skip. The probe runs once, in
+ * liveSiteverify.globalSetup.ts, which also prints the flag.
  */
-describe('verifyTurnstile against Siteverify with the test secrets', () => {
+describe.skipIf(!inject('liveSiteverify').run)('verifyTurnstile against Siteverify with the test secrets', () => {
   const live = { timeout: 15_000 }
 
   it('passes with the always-passes secret', live, async () => {
