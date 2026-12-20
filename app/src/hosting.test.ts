@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import headersFile from '../public/_headers?raw'
 import redirectsFile from '../public/_redirects?raw'
+import { PREVIEW_API_URL, PRODUCTION_API_URL } from './api.ts'
 
 /**
  * Cloudflare Pages reads `_headers` and `_redirects` from the root of the build output; Vite copies
@@ -70,8 +71,10 @@ describe('_headers', () => {
       expect(sources('script-src')).toEqual(["'self'", "'wasm-unsafe-eval'"])
     })
 
-    it('connects to the site only until the API Worker origin is added', () => {
-      expect(sources('connect-src')).toEqual(["'self'"])
+    it('connects to the site and the two API Workers only', () => {
+      // The production build talks to the production Worker, pull request previews to the preview
+      // one (app/src/api.ts); the Workers' CORS refuses each other's sites.
+      expect(sources('connect-src')).toEqual(["'self'", PRODUCTION_API_URL, PREVIEW_API_URL])
     })
 
     it('allows no inline script, eval, data: or blob: anywhere', () => {

@@ -20,8 +20,8 @@ test('the app loads on a mobile viewport with the production CSP', async ({ page
 })
 
 test('the local Worker answers /health', async ({ request }) => {
-  // The shell makes no API calls yet, and the CSP (connect-src 'self') would block a cross-origin
-  // fetch from the page, so this reaches the Worker from the test runner instead.
+  // The production build calls the deployed Worker's origin, which is all the CSP lets the page
+  // reach, so this reaches the local Worker from the test runner instead.
   const response = await request.get(`${WORKER_URL}/health`)
   expect(response.status()).toBe(200)
   expect(await response.json()).toEqual({ ok: true })

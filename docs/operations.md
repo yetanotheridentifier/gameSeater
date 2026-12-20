@@ -29,7 +29,9 @@ the GitHub environment being deployed:
 
 - **pages** builds the app with `npm run build` and uploads `app/dist` with `wrangler pages deploy`.
   On a pull request the build sets `VITE_DEV_PAGE=true`, which adds the optimiser dev page (below);
-  production builds never do. On a pull request, a second job with `pull-requests: write` posts the
+  production builds never do. It also sets `VITE_API_URL`, the API Worker the app calls: the preview
+  Worker for a pull request, the production Worker for `main` (a production build without it falls
+  back to the production Worker). On a pull request, a second job with `pull-requests: write` posts the
   preview URL on the PR and updates that comment on later pushes.
 - **worker** applies the D1 migrations (`wrangler d1 migrations apply DB --remote --env <env>`), then
   deploys the Worker (`wrangler deploy --env <env>`), then calls `/health` on its workers.dev URL and
@@ -65,7 +67,7 @@ spec's target of under 2 s on a mid-range phone.
 
 D1 migrations are the numbered SQL files in `worker/migrations/` (`0001_baseline.sql`, and so on),
 applied in order and recorded in each database's `d1_migrations` table. `0001_baseline.sql` creates no
-tables; the data model's tables arrive in later migrations.
+tables; `0002_players.sql` creates `players`. The data model is in `docs/architecture.md`.
 
 - Add one with `npx wrangler d1 migrations create DB <name>` in `worker/`, and never edit one that has
   been applied anywhere.
@@ -87,15 +89,24 @@ tables; the data model's tables arrive in later migrations.
 `wrangler dev` on port 8787 with the top-level (local) environment and its local D1 database, stored
 under `worker/.wrangler/`. The app calls the Worker directly at `http://localhost:8787`: the local
 `ALLOWED_ORIGINS` already lists the Vite origin, so there is no dev proxy. (The dev server sends no
-CSP; the production `connect-src` for the Worker's origin is set in `app/public/_headers` when the app
-first calls it.) `APP_PORT` and `WORKER_PORT` move the ports, but the app's origin must stay in
-`ALLOWED_ORIGINS`.
+CSP; the deployed `connect-src` names the two deployed Workers.) `APP_PORT` and `WORKER_PORT` move the
+ports, but the app's origin must stay in `ALLOWED_ORIGINS`, and the app always calls port 8787 unless
+`VITE_API_URL` says otherwise.
 
 `npm run seed` (`scripts/seed.mjs`) applies the migrations, then runs each `worker/seeds/*.sql` in name
 order against the local database. It is local only: it always passes `--local` to Wrangler and refuses
 every argument other than `--persist-to` and `--seeds` (so `--remote` and `--env` are errors). Seed files
 are idempotent (`CREATE ... IF NOT EXISTS`, `INSERT OR REPLACE`), so it is safe to run repeatedly.
-`0001_placeholder.sql` seeds nothing: there are no tables to fill yet.
+
+`0001_players.sql` loads twelve local dev players. Player n (01 to 12) has the ID
+`00000000-0000-4000-8000-0000000000nn` and the test secret `5eed`, 26 zeros, then `nn`, so a request
+with those two headers acts as that player against the local Worker (an example is in the file).
+The secrets are public test values and exist only in local databases.
+
+To use the app as one of them, set the player in the browser's localStorage under
+`gameseater.player`, for example
+`{"id":"00000000-0000-4000-8000-000000000002","secret":"5eed0000000000000000000000000002","displayName":"Sam K","registered":true}`,
+and reload.
 
 ## End-to-end tests
 
@@ -111,6 +122,11 @@ Every test imports `test` from `e2e/fixtures.ts`, which fails any test whose pag
 covered with no setup. `e2e/csp.spec.ts` keeps that guard honest: it injects an inline script and passes
 only because the guard turned the test red. The smoke test also asserts the page is served with the
 production CSP, so the check cannot pass against a server that sends none.
+
+The production build calls the production Worker's origin, the only API origin its CSP allows besides
+the preview Worker's, so a page test cannot reach the local Worker. `e2e/onboarding.spec.ts` answers
+every request to a `workers.dev` origin inside Playwright instead (none leaves the machine), and checks
+what the page sent; the Worker's side is tested in `worker/src/players.test.ts`.
 
 `npm run check` does not run e2e: it needs a browser and system libraries, and it is slower. CI runs
 `npm run e2e` as the last steps of the `check` job, so the required status check covers it. A failed run

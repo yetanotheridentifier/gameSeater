@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +7,22 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const seedScript = new URL('./seed.mjs', import.meta.url).pathname
 const workerDir = new URL('../worker/', import.meta.url).pathname
+
+/** The local dev players, in ID order: the names the screen designs use, plus two. */
+const DEV_PLAYERS = [
+  'Jim B',
+  'Sam K',
+  'Dan W',
+  'Priya R',
+  'Ellie M',
+  'Chris T',
+  'Alex P',
+  'Fran O',
+  'Gus L',
+  'Hana J',
+  'Ivy N',
+  'Kit D',
+]
 
 let dir: string
 beforeEach(() => {
@@ -53,7 +70,10 @@ describe('seed runner', () => {
       { id: 1, name: 'ada' },
       { id: 2, name: 'grace' },
     ])
-    expect(query(persist, 'SELECT name FROM d1_migrations')).toEqual([{ name: '0001_baseline.sql' }])
+    expect(query(persist, 'SELECT name FROM d1_migrations ORDER BY id')).toEqual([
+      { name: '0001_baseline.sql' },
+      { name: '0002_players.sql' },
+    ])
   })
 
   it('is idempotent: running twice leaves the same rows', () => {
@@ -69,9 +89,30 @@ describe('seed runner', () => {
     expect(query(persist, 'SELECT count(*) AS n FROM seeded')).toEqual([{ n: 1 }])
   })
 
-  it('runs the seeds in worker/seeds against a fresh database', () => {
-    const result = seed('--persist-to', join(dir, 'state'))
-    expect(result.status, result.stderr).toBe(0)
+  it('runs the seeds in worker/seeds against a fresh database, twice', () => {
+    const persist = join(dir, 'state')
+    const first = seed('--persist-to', persist)
+    expect(first.status, first.stderr).toBe(0)
+    const second = seed('--persist-to', persist)
+    expect(second.status, second.stderr).toBe(0)
+  })
+
+  it('loads the twelve local dev players, each signing in with its test secret', () => {
+    const persist = join(dir, 'state')
+    expect(seed('--persist-to', persist).status).toBe(0)
+
+    const players = query(persist, 'SELECT id, display_name, secret_hash FROM players ORDER BY id') as {
+      id: string
+      display_name: string
+      secret_hash: string
+    }[]
+    expect(players.map(player => player.display_name)).toEqual(DEV_PLAYERS)
+    players.forEach((player, index) => {
+      const n = String(index + 1).padStart(2, '0')
+      // The test secrets worker/seeds/0001_players.sql documents: 5eed, then zeros, then the number.
+      expect(player.id).toBe(`00000000-0000-4000-8000-0000000000${n}`)
+      expect(player.secret_hash).toBe(createHash('sha256').update(`5eed${'0'.repeat(26)}${n}`).digest('hex'))
+    })
   })
 
   it('fails when a seed file is bad', () => {

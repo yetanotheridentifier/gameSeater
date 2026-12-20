@@ -52,9 +52,11 @@ jobs:
       - if: env.HAS_TOKEN == 'true'
         run: npm ci
       # A pull request's preview also builds the optimiser dev page (/dev); production never does.
+      # The preview talks to the preview Worker; production to the production Worker (app/src/api.ts).
       - if: env.HAS_TOKEN == 'true'
         env:
           VITE_DEV_PAGE: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+          VITE_API_URL: ${{ github.event_name == 'pull_request' && 'https://gameseater-api-preview.dmgctrl.workers.dev' || 'https://gameseater-api.dmgctrl.workers.dev' }}
         run: npm run build
       # Wrangler is the version in the lockfile (`--no-install` never fetches another). The branch
       # name comes from the PR author, so it reaches the command as an environment variable (data),

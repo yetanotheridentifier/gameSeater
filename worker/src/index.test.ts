@@ -1,5 +1,17 @@
+import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createTestHarness, type TestHarness } from 'wrangler'
+
+describe('wrangler.jsonc', () => {
+  it('sends the Worker logs nowhere: no Workers Logs, Logpush or Tail Workers in any environment', () => {
+    // Requests carry the device secret in a header, so nothing that records requests is switched on.
+    // `players.test.ts` checks the Worker's own console output carries no secret.
+    const config = readFileSync(new URL('../wrangler.jsonc', import.meta.url).pathname, 'utf8')
+    for (const key of ['observability', 'logpush', 'tail_consumers', 'streaming_tail_consumers']) {
+      expect(config).not.toContain(`"${key}"`)
+    }
+  })
+})
 
 /**
  * The Worker as built by Wrangler from wrangler.jsonc, running in the local Workers runtime with a
@@ -56,7 +68,7 @@ describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
   it('has the migrations applied to its D1 database', async () => {
     const { DB } = await server.getWorker<Env>().getEnv()
     const { results } = await DB.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>()
-    expect(results.map(row => row.name)).toEqual(['0001_baseline.sql'])
+    expect(results.map(row => row.name)).toEqual(['0001_baseline.sql', '0002_players.sql'])
   })
 
   it.each(allowed)('allows the origin %s', async origin => {
