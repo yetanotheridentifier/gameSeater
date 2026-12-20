@@ -108,6 +108,7 @@ Table 2: Cascadia (3)
 | NFR-9 | Accessibility | WCAG 2.1 AA; drag-to-rank has a keyboard and button alternative (move up / move down). |
 | NFR-10 | Maintainability | TDD throughout; one repo; CI runs all tests on every PR and blocks merge on failure. |
 | NFR-11 | Portability | Business logic (validation, optimiser, export) is pure TypeScript shared by client and Worker, with no Cloudflare-specific code. |
+| NFR-12 | Times | Times show in 24-hour format (19:00) in the viewer’s local time zone, in the app and in exported text. Nights are stored in UTC. |
 
 ## Architecture
 
