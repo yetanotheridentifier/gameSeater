@@ -23,6 +23,8 @@ npm run dev       # the app at http://localhost:5173
 npm run check     # lint, typecheck and every test: the same gate CI runs
 ```
 
+CI (`.github/workflows/ci.yml`) runs `npm ci` and `npm run check` on every pull request and push to `main`.
+
 | Script | Does |
 | --- | --- |
 | `npm test` | every workspace's tests, once (`npm run test:watch` to keep watching) |
