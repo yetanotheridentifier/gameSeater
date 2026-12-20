@@ -174,15 +174,18 @@ Environments), apart from Worker secrets, which live on the Worker in Cloudflare
 | `TURNSTILE_SECRET_KEY` | Worker secret on `gameseater-api-preview` and `gameseater-api` (set with `wrangler secret put`, not in GitHub); `worker/.dev.vars` locally | The Turnstile widget's secret key | `worker/src/turnstile.ts` |
 | `TURNSTILE_SITE_KEY` | repository variable | The Turnstile widget's site key (public), built in as `VITE_TURNSTILE_SITE_KEY` | `app/src/turnstile.ts`, once `deploy.yml` passes it to the build |
 
-The token is the account API token `gameSeater-deploy` (Manage Account, Account API Tokens), scoped to
-the one account, with no IP filter (GitHub's runners have no fixed address), expiring on 2027-12-20:
+The token is the account API token `gameSeater-deploy` (Manage Account, Account API Tokens), with no
+IP filter (GitHub's runners have no fixed address), expiring on 2027-12-20. It has two policies:
 
-- Workers Scripts: Edit (deploying the two Workers)
-- D1: Edit (applying migrations)
-- Cloudflare Pages: Edit (deploying the front end)
+- **Entire account**: D1 Write (applying migrations) and Pages Write (deploying the front end).
+- **Specified Workers** `gameseater-api` and `gameseater-api-preview`: Individual Workers, Editor
+  (deploying the two Workers). This is enough for `wrangler deploy`; no account-wide Workers
+  permission is needed.
 
-The account also holds other projects, which these permissions reach too: see Accepted risks in
-`docs/security.md`. The same token is in both environments.
+The account also holds other projects. Their Workers are out of reach (Cloudflare answers 403), but
+D1 and Pages cannot be narrowed below the account, so those reach the other projects' databases and
+Pages projects too: see Accepted risks in `docs/security.md`. The same token is in both environments.
+A new Worker (another environment, say) must be added to the second policy before it can be deployed.
 
 To replace the value (before it expires, or if it may have leaked): Roll the token in the dashboard,
 then store the new value in both environments without echoing it or leaving a trailing newline:
