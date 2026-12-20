@@ -1,0 +1,5 @@
+# Deep links load the app shell, which routes on the client (docs/screens.md, "Deep links").
+# A 200 rule proxies: the URL stays as typed. The target is `/`, not `/index.html`, because Pages
+# redirects `/index.html` to `/`. Static rules come before splats, as Pages advises.
+/join / 200
+/n/* / 200

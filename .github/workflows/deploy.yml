@@ -1,0 +1,87 @@
+name: Deploy
+
+# Builds the app and uploads it to the Cloudflare Pages project `gameseater`: a push to main is the
+# production deploy (gameseater.pages.dev), a pull request gets a preview deploy whose URL is posted
+# on the PR. Until the Cloudflare secrets exist (docs/operations.md), every run skips with a notice
+# instead of failing. Pull requests from forks and Dependabot get no secrets, so they skip too.
+# This is not a required check: `check` in ci.yml is the merge gate.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  # A newer push to a PR supersedes its preview; production deploys run to completion in order.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+      alias: ${{ steps.deploy.outputs.alias }}
+    env:
+      HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+    steps:
+      - name: Skip without Cloudflare secrets
+        if: env.HAS_TOKEN != 'true'
+        run: echo "::notice title=Deploy skipped::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not available to this run, so nothing was deployed. See docs/operations.md."
+      - if: env.HAS_TOKEN == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: env.HAS_TOKEN == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: env.HAS_TOKEN == 'true'
+        run: npm ci
+      - if: env.HAS_TOKEN == 'true'
+        run: npm run build
+      # Wrangler runs at an exact version through npx rather than as a dependency. The branch name
+      # comes from the PR author, so it reaches the command as an environment variable (data), never
+      # interpolated into the script. Wrangler writes the deployment's URLs to its output file.
+      - id: deploy
+        if: env.HAS_TOKEN == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || 'main' }}
+          COMMIT: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npx --yes wrangler@4.173.1 pages deploy app/dist --project-name gameseater \
+            --branch "$BRANCH" --commit-hash "$COMMIT" --commit-dirty=true
+          jq -r 'select(.type == "pages-deploy-detailed") | "url=\(.url)", "alias=\(.alias // "")"' \
+            "$WRANGLER_OUTPUT_FILE_PATH" >> "$GITHUB_OUTPUT"
+
+  comment:
+    name: preview comment
+    needs: deploy
+    if: github.event_name == 'pull_request' && needs.deploy.outputs.url != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post or update the preview URL on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          URL: ${{ needs.deploy.outputs.url }}
+          ALIAS: ${{ needs.deploy.outputs.alias }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          body="Preview deployed for ${SHA}: ${URL}"
+          if [ -n "$ALIAS" ]; then body="${body} (branch alias: ${ALIAS})"; fi
+          gh pr comment "$PR" --body "$body" --edit-last --create-if-none
