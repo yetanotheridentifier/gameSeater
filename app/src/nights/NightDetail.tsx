@@ -313,7 +313,7 @@ function DeleteNight({
 function LinkNotWorking({ onLeave }: { onLeave: () => void }) {
   return (
     <div className="flex h-full flex-col">
-      <div className="border-b border-separator bg-surface pt-[env(safe-area-inset-top)]">
+      <div className="border-b border-separator bg-surface pt-ios-fade">
         <div className="h-header-height" />
       </div>
       <StateMessage

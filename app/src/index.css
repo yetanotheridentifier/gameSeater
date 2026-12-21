@@ -8,6 +8,24 @@
   height: 100dvh;
 }
 
+/*
+ * The top of a screen's header bar. An installed iPhone app starts below the status bar with a zero
+ * top inset (docs/design/design-system.md), but iOS still draws a fade over about the first 35 px
+ * under it: measured on an iPhone 16 (393 x 852 pt) the status bar ends at 59 pt, the fade at about
+ * 94 pt, and the 52 px bar's icons began at 73 pt. In an installed iOS app the bar sits 24 px lower,
+ * its own background filling the gap, so the icons start at about 97 pt. Elsewhere the bar keeps the
+ * design's position. Chromium lacks -webkit-touch-callout, so only an iPhone renders the iOS branch.
+ */
+@utility pt-ios-fade {
+  padding-top: env(safe-area-inset-top);
+
+  @media (display-mode: standalone) {
+    @supports (-webkit-touch-callout: none) {
+      padding-top: --spacing(6);
+    }
+  }
+}
+
 /* The app shell fills the screen and never scrolls as a page (docs/design/design-system.md). */
 @layer base {
   html,
