@@ -178,6 +178,9 @@ describe('the night calls', () => {
     canSuggest: true,
     canEdit: true,
     canDelete: false,
+    canPlan: false,
+    tablesPublished: false,
+    yourTable: null,
   }
 
   it.each([
@@ -230,6 +233,54 @@ describe('the night calls', () => {
     expect(calls.map(({ url, init }) => [init.method, url.slice(BASE.length), init.body])).toEqual([
       ['GET', `/nights/${night.id}/my-response`, undefined],
       ['PUT', `/nights/${night.id}/my-response`, JSON.stringify(response)],
+    ])
+    calls.forEach(expectSecretOnlyInItsHeader)
+  })
+
+  it('lock and unlock, read what planning needs, save a plan and read the published one', async () => {
+    const tables = [{ gameId, playerIds: [me.id] }]
+    const planning = { notReplied: ['Gus L'], plan: { tables, published: null } }
+    const replies = [{ playerId: me.id, displayName: 'Sam K', attendance: 'yes' as const, ranking: [] }]
+    const seen = [
+      {
+        number: 1,
+        gameName: 'Heat',
+        preferredPlayers: 5,
+        yours: true,
+        players: [{ displayName: null, you: false, maybe: false, teaching: false }],
+      },
+    ]
+    const calls: Call[] = []
+    /** Answers one call, with fields a later version might add. */
+    const answering = (body: unknown) => {
+      const answered = recorder(200, body)
+      return { ...answered, done: () => calls.push(...answered.calls) }
+    }
+
+    const nights = answering(detail)
+    expect(await nights.api.lockNight(me, night.id, true)).toEqual(detail)
+    expect(await nights.api.lockNight(me, night.id, false)).toEqual(detail)
+    nights.done()
+    const responses = answering(replies.map(reply => ({ ...reply, late: true })))
+    expect(await responses.api.getResponses(me, night.id)).toEqual(replies)
+    responses.done()
+    const plans = answering({ ...planning, savedBy: 'Sam K', plan: { ...planning.plan, version: 3 } })
+    const body = { id: '00000000-0000-4000-8000-000000000401', tables, publish: true }
+    expect(await plans.api.getPlanning(me, night.id)).toEqual(planning)
+    expect(await plans.api.savePlan(me, night.id, body)).toEqual(planning)
+    plans.done()
+    const plan = answering(seen.map(table => ({ ...table, room: 'back' })))
+    expect(await plan.api.getPlan(me, night.id)).toEqual(seen)
+    plan.done()
+    expect(await recorder(200, null).api.getPlan(me, night.id)).toBeNull()
+
+    expect(calls.map(({ url, init }) => [init.method, url.slice(BASE.length), init.body])).toEqual([
+      ['PATCH', `/nights/${night.id}`, JSON.stringify({ locked: true })],
+      ['PATCH', `/nights/${night.id}`, JSON.stringify({ locked: false })],
+      ['GET', `/nights/${night.id}/responses`, undefined],
+      ['GET', `/nights/${night.id}/plans`, undefined],
+      ['POST', `/nights/${night.id}/plans`, JSON.stringify(body)],
+      ['GET', `/nights/${night.id}/plan`, undefined],
     ])
     calls.forEach(expectSecretOnlyInItsHeader)
   })

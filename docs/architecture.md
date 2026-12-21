@@ -7,9 +7,9 @@ flow of a request.
 
 | Package | Holds |
 | --- | --- |
-| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the group, night, suggestion and response schemas (`groups.ts`, `nights.ts`, `suggestions.ts`, `responses.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
-| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts`, `src/groups.ts`, `src/nights.ts`, `src/suggestions.ts` and `src/responses.ts` hold the endpoints, and `src/index.ts` also runs the daily purge of old nights; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
-| `app` | The PWA. `src/api.ts` is the only module that calls the Worker; `src/player.ts` keeps this device's identity in localStorage; screens live under `src/onboarding/`, `src/nights/`, `src/groups/` and `src/me/`, shared states under `src/states/`, sheets and dialogs in `src/dialogs.tsx`; `src/TurnstileWidget.tsx` renders Cloudflare's widget |
+| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the group, night, suggestion, response and table plan schemas (`groups.ts`, `nights.ts`, `suggestions.ts`, `responses.ts`, `plans.ts`), how a plan is scored and checked (`plans.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
+| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts`, `src/groups.ts`, `src/nights.ts`, `src/suggestions.ts`, `src/responses.ts` and `src/plans.ts` hold the endpoints, and `src/index.ts` also runs the daily purge of old nights; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
+| `app` | The PWA. `src/api.ts` is the only module that calls the Worker; `src/player.ts` keeps this device's identity in localStorage; screens live under `src/onboarding/`, `src/nights/`, `src/tables/` (with the optimiser's Web Worker), `src/groups/` and `src/me/`, shared states under `src/states/`, sheets and dialogs in `src/dialogs.tsx`; `src/TurnstileWidget.tsx` renders Cloudflare's widget |
 
 ## Identity
 
@@ -132,8 +132,8 @@ checks its status.
 
 **Withdrawing is a soft delete**: it sets `withdrawn_at` and keeps the row.
 
-- A saved table plan refers to games by ID and plans are kept as history, so a game withdrawn after a
-  night is unlocked again must still have a name to show.
+- A saved table plan refers to games by ID and is kept as history, so a game withdrawn after a night is
+  unlocked again still has a name for it.
 - The spec counts soft deletes among its controls against vandalism.
 - The unique index covers live games only, so the name is free at once, for anyone, under a new ID.
 - The cost is that every query that lists, counts or changes games must say `withdrawn_at IS NULL`, and
@@ -158,7 +158,8 @@ who get them all from `GET /nights/:nightId/responses`. Every member sees, on th
 those who said Yes or Maybe, how many said No, and for each game how many of those coming ranked it and
 how many can teach it. Only a Yes counts as a teacher, as in the optimiser (FR-TP-5).
 
-Whatever shows or counts players' replies reads them through `CURRENT_REPLIES` in `worker/src/nights.ts`,
+Whatever shows or counts players' replies reads them through `CURRENT_REPLIES` in
+`worker/src/publishedPlan.ts`,
 which joins to current members. A player who leaves or is removed disappears from the night, and their
 response returns if they rejoin while the night is still there.
 
@@ -175,6 +176,47 @@ with the game.
 
 My response is the full height of the phone: a screen marked `data-full-screen` hides the tab bar
 (`App.tsx`).
+
+## Table plans
+
+The night's organiser and the group's admins (`canPlan`) lock a night, plan its tables, change them by hand
+and publish them (FR-TP-1 to 5). Any of them can do any of it, and the last save wins (NFR-7).
+
+**Locking** sets the night's status, which every write of a response or a suggestion already asks to be
+`open` inside its own statement, so one that races the lock is either stored before it or refused. The app
+reads the responses to plan from after the lock. The night's own details can still be edited. **Unlocking**
+retires every plan of the night: members stop seeing the tables at once, and locking again starts with no
+plan, so a plan made from old responses is never shown as current. The app asks first when there is a plan
+to lose. A cancelled or past night can be neither locked, unlocked nor planned (409 `night-closed`). A past
+night still shows the tables it was played with; a cancelled one shows none.
+
+**A plan** is a list of tables, each a game's ID and its players' IDs, Maybes with the rest. The app solves
+it (`docs/optimiser.md`); the server never does. `packages/core/src/plans.ts` turns responses and games
+into the optimiser's input and scores and checks any plan (`planInput`, `assessPlan`), and both sides use
+it: the app after every move, and the Worker on every save, from its own responses and games. The Worker
+refuses a plan that seats anyone who is not coming or uses a game that is not live (409 `plan-outdated`),
+and will not publish one with a table outside its range, or with no table (409 `not-publishable`). The
+insert asks that the night is still locked and has not changed since those responses were read.
+
+**Saving.** Every save is a new row, never a change to an old one, with an ID made by the client so that a
+retry stores nothing twice. The latest is the draft; the latest published one is what members see, so moves
+made after publishing change nothing for them until Publish changes. The last 20 versions
+(`PLAN_LIMITS.versionsPerNight`) and the published one are kept.
+
+**Who sees what.** Members get the published plan only, from `GET /nights/:nightId/plan`: each table's
+number, game and best count, and its players' names, who is teaching and who is a Maybe. No picks, score or
+other warning goes to them, nor who has no seat, nor that a draft exists. `GET /nights/:nightId` adds whether
+tables are published (`tablesPublished`) and the caller's own (`yourTable`). Names, Maybes and teachers are
+looked up when the plan is read, so a player who has left or deleted themself shows as "Former player" and
+their name is in no stored plan. Tables are numbered in the order their games were suggested. When several
+Yes players at a table can teach, the first to have joined the group is shown as teaching (`arrangeSeats`);
+rankings play no part in that, since every member sees it.
+
+In the app, `app/src/tables/PlanTables.tsx` is the planning screen and `Tables.tsx` the members' view, which
+puts their own table first. Planning saves the draft after the solve and after every move, one save at a
+time: moves made while one is on its way are sent together as the newest plan. A move is chosen from a
+sheet that says the player's pick and what the move breaks, so it works by keyboard and screen reader; it is
+announced, and the focus goes with the player. The words for scores, warnings and moves are in `planText.ts`.
 
 ## Data model
 
@@ -266,6 +308,21 @@ No unique index holds `rank`: closing up the ranks after a withdrawn game moves 
 `UPDATE`, which SQLite would refuse part way. Indexes on `responses (player_id)` and
 `preferences (suggestion_id)` serve deleting a player's responses and withdrawing a game.
 
+### `plans` (`worker/migrations/0007_plans.sql`)
+
+| Column | Notes |
+| --- | --- |
+| `seq INTEGER PRIMARY KEY` | The order of saving, which a clock could not give for two that arrive together |
+| `id` | The client's UUIDv4, unique |
+| `night_id` | The night, `ON DELETE CASCADE` |
+| `created_by`, `created_at` | Who saved it, and when |
+| `plan_json` | `[{ "gameId", "playerIds" }]`: IDs only, never a name |
+| `score_json` | The optimiser's score of it, worked out by the Worker; no endpoint returns it |
+| `published` | 0 or 1 |
+| `retired_at` | Set when the night is unlocked; `NULL` for a plan that still counts |
+
+An index on `(night_id, seq)` finds a night's latest plans and serves the cascade.
+
 ## API
 
 Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`, see
@@ -289,17 +346,20 @@ keeps working with a newer Worker that has added a field.
 | `PATCH /groups/:groupId` | Admins | One of `{ "name" }`, `{ "rotateCode": true }`, `{ "removeMember": playerId }`, `{ "makeAdmin": playerId }` | 200 with the group, or `{ "group", "joinCode" }` after a rotation; 403 for a member who is not an admin; 404 when the target is not a member; 409 `last-admin` when the last admin removes themself while others remain |
 | `POST /groups/:groupId/leave` | Members | | 204; 409 `last-admin` as above |
 | `GET /nights` | Any player | | 200 `[{ "id", "groupId", "groupName", "startsAt", "location", "status", "myAttendance" }]` (`null` before the caller replies) across the caller's groups: upcoming, soonest first (no query, or `?from=now`), or past, latest first (`?to=now`); 400 `invalid-query` for any other query |
-| `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }` | 201 with the night: a list entry plus `canEdit`, `canDelete`, `canSuggest`, `"attendees": [{ "displayName", "attendance" }]` (Yes first, then Maybe), `declined` (how many said No) and `"suggestions": [{ "id", "name", "preferredPlayers", "minPlayers", "maxPlayers", "canEdit", "rankedBy", "teachers" }]`, oldest first, with a `null` min or max for an automatic one; 200 when the same player retries the same night; 400 `starts-in-past`; 409 `id-taken` |
+| `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }` | 201 with the night: a list entry plus `canEdit`, `canDelete`, `canSuggest`, `canPlan`, `tablesPublished`, `yourTable` (a table as `GET /nights/:nightId/plan` gives it, or `null`), `"attendees": [{ "displayName", "attendance" }]` (Yes first, then Maybe), `declined` (how many said No) and `"suggestions": [{ "id", "name", "preferredPlayers", "minPlayers", "maxPlayers", "canEdit", "rankedBy", "teachers" }]`, oldest first, with a `null` min or max for an automatic one; 200 when the same player retries the same night; 400 `starts-in-past`; 409 `id-taken` |
 | `GET /groups/:groupId/locations?q=` | Members | | 200 with up to 10 locations as strings; 400 `invalid-query` |
 | `GET /groups/:groupId/games?q=` | Members | | 200 with up to 10 game names as strings; 400 `invalid-query` |
 | `GET /nights/:nightId` | Members of its group | | 200 with the night |
-| `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }`, or `{ "cancel": true }` | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night |
+| `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }`, `{ "cancel": true }`, or `{ "locked" }` (`true` or `false`) | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night, `night-closed` when locking or unlocking a cancelled or past one |
 | `DELETE /nights/:nightId` | Group admins | | 204; 403 for another member, the organiser included |
 | `POST /nights/:nightId/suggestions` | Members of its group | `{ "id", "name", "preferredPlayers" }`, and optionally `"minPlayers"` and `"maxPlayers"` (missing or `null` for automatic) | 201 with the night; 200 when the same player retries the same suggestion; 409 `duplicate`, `cap-reached` (30 on the night), `night-closed` or `id-taken` |
 | `PATCH /suggestions/:suggestionId` | The suggester; group admins to withdraw only | The same fields without the ID, all replaced, or `{ "withdraw": true }` | 200 with the night, also when it is already withdrawn; 403 for any other member, and for an admin editing someone else's game; 404 for editing a withdrawn game; 409 `duplicate` or `night-closed` |
 | `GET /nights/:nightId/my-response` | Members of its group | | 200 `{ "attendance", "ranking": [{ "gameId", "rank", "canTeach" }] }`, the caller's own, first choice first; `attendance` is `null` before they reply |
 | `PUT /nights/:nightId/my-response` | Members of its group | The same, with an attendance | 200 with the night; 409 `game-gone` when a ranked game is not a live one of the night, or `night-closed`; nothing is saved on any refusal |
 | `GET /nights/:nightId/responses` | The organiser and group admins | | 200 `[{ "playerId", "displayName", "attendance", "ranking" }]` for everyone who said Yes or Maybe; 403 for another member |
+| `GET /nights/:nightId/plan` | Members of its group | | 200 `[{ "number", "gameName", "preferredPlayers", "yours", "players": [{ "displayName", "you", "maybe", "teaching" }] }]`, or `null` when no plan is published; `displayName` is `null` for a former player |
+| `GET /nights/:nightId/plans` | The organiser and group admins | | 200 `{ "notReplied": [names], "plan": { "tables": [{ "gameId", "playerIds" }], "published" } }`: the plan as last saved, and the published tables or `null`; `plan` is `null` when none is saved since the last lock; 403 for another member |
+| `POST /nights/:nightId/plans` | The organiser and group admins | `{ "id", "tables", "publish" }` | 201 with the same; 200 when the same player retries the same save; 403 for another member; 409 `night-closed` (not locked, over, or changed meanwhile), `plan-outdated`, `not-publishable` or `id-taken`; nothing is saved on any refusal |
 
 Every `/groups/:groupId`, `/nights/:nightId` and `/suggestions/:suggestionId` path answers 404 to a
 non-member, a removed member and an unknown group, night or suggestion alike.

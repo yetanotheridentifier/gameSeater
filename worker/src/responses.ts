@@ -11,7 +11,8 @@ import { Hono } from 'hono'
 import { parseBody } from './body.ts'
 import { notFound, now } from './groups.ts'
 import { requirePlayer } from './identity.ts'
-import { answerNight, CURRENT_REPLIES, nightClosed, requireNight, seenNight, type NightsEnv } from './nights.ts'
+import { answerNight, nightClosed, requireNight, seenNight, type NightsEnv } from './nights.ts'
+import { CURRENT_REPLIES } from './publishedPlan.ts'
 
 export const responses = new Hono<NightsEnv>()
 
@@ -81,14 +82,8 @@ responses.put('/nights/:nightId/my-response', requirePlayer, requireNight, async
   return seen.night.canSuggest ? c.json({ error: 'game-gone' }, 409) : nightClosed(c)
 })
 
-/**
- * Everyone who said Yes or Maybe, with their ranking, in the order they joined the group: for the night's
- * organiser and group admins; another member gets 403.
- */
-responses.get('/nights/:nightId/responses', requirePlayer, requireNight, async c => {
-  if (!c.var.manages) return c.json({ error: 'forbidden' }, 403)
-  const db = c.env.DB
-  const nightId = c.var.night.id
+/** Everyone who said Yes or Maybe, with their ranking, in the order they joined the group. */
+export async function nightResponses(db: D1Database, nightId: string): Promise<NightResponses> {
   const [players, preferences] = await db.batch([
     db
       .prepare(
@@ -107,12 +102,16 @@ responses.get('/nights/:nightId/responses', requirePlayer, requireNight, async c
     display_name: string
     attendance: Exclude<Reply, 'no'>
   }[]
-  return c.json(
-    replied.map(row => ({
-      playerId: row.player_id,
-      displayName: row.display_name,
-      attendance: row.attendance,
-      ranking: rankings.filter(preference => preference.player_id === row.player_id).map(ranked),
-    })) satisfies NightResponses,
-  )
+  return replied.map(row => ({
+    playerId: row.player_id,
+    displayName: row.display_name,
+    attendance: row.attendance,
+    ranking: rankings.filter(preference => preference.player_id === row.player_id).map(ranked),
+  }))
+}
+
+/** Everyone's responses, for the night's organiser and group admins; another member gets 403. */
+responses.get('/nights/:nightId/responses', requirePlayer, requireNight, async c => {
+  if (!c.var.manages) return c.json({ error: 'forbidden' }, 403)
+  return c.json((await nightResponses(c.env.DB, c.var.night.id)) satisfies NightResponses)
 })

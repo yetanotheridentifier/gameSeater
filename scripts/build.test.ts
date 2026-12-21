@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 /**
  * The optimiser dev page is in preview builds only (`VITE_DEV_PAGE=true`, set by deploy.yml for pull
- * requests). This builds the app both ways, as deploy.yml does, and checks what each output holds:
- * the production build has no dev page, no chunk of it, and no HiGHS; the preview build has all three.
+ * requests). This builds the app both ways, as deploy.yml does, and checks what each output holds. Both
+ * have HiGHS, kept out of what the app loads and stores until a night is planned.
  */
 const appDir = new URL('../app/', import.meta.url).pathname
 const vite = new URL('../node_modules/.bin/vite', import.meta.url).pathname
@@ -17,6 +17,8 @@ const PREVIEW_API = 'https://gameseater-api-preview.dmgctrl.workers.dev'
 
 /** Text the dev page's code carries and nothing else in the app does. */
 const DEV_PAGE_MARKER = 'gameSeater optimiser dev page'
+
+const HIGHS = /assets\/highs-[\w-]+\.wasm$/
 
 function build(outDir: string, devPage: boolean): void {
   const env = { ...process.env }
@@ -81,9 +83,18 @@ describe('the production build', () => {
     expect(containing(production, PREVIEW_API)).toEqual([])
   })
 
-  it('has no HiGHS: no WebAssembly and no solver chunk', () => {
-    expect(files(production).filter((f) => f.endsWith('.wasm'))).toEqual([])
-    expect(containing(production, 'highs.wasm')).toEqual([])
+  it('has HiGHS as a same-origin asset, in neither the page nor what the service worker stores ahead', () => {
+    expect(files(production).filter((f) => f.endsWith('.wasm'))).toEqual([expect.stringMatching(HIGHS)])
+    const loading = containing(production, 'highs.wasm').map((file) => basename(file))
+    expect(loading.length).toBeGreaterThan(0)
+    const page = readFileSync(join(production, 'index.html'), 'utf8')
+    const stored = readFileSync(join(production, 'sw.js'), 'utf8')
+    expect(stored).toContain('index.html')
+    expect(stored).not.toMatch(/highs|solver/)
+    for (const file of loading) {
+      expect(page).not.toContain(file)
+      expect(stored).not.toContain(file)
+    }
   })
 })
 
@@ -99,7 +110,6 @@ describe('the preview build', () => {
 
   it('emits HiGHS as a same-origin asset', () => {
     const wasm = files(preview).filter((f) => f.endsWith('.wasm'))
-    expect(wasm).toHaveLength(1)
-    expect(wasm[0]).toMatch(/assets\/highs-[\w-]+\.wasm$/)
+    expect(wasm).toEqual([expect.stringMatching(HIGHS)])
   })
 })

@@ -12,7 +12,10 @@ import {
   myResponseSchema,
   nightDetailSchema,
   nightListSchema,
+  nightResponsesSchema,
+  planningSchema,
   playerViewSchema,
+  publishedPlanSchema,
   type CreateGroupBody,
   type CreateNightBody,
   type CreateSuggestionBody,
@@ -20,6 +23,7 @@ import {
   type InviteBody,
   type NightList,
   type PlayerView,
+  type SavePlanBody,
   type SaveResponseBody,
   type UpdateGroupBody,
 } from '@gameseater/core'
@@ -221,6 +225,28 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
      */
     saveMyResponse: async (credentials: Credentials, nightId: string, response: SaveResponseBody) =>
       parsed(await send('PUT', `${nightPath(nightId)}/my-response`, credentials, response), nightDetailSchema),
+    /**
+     * Locks responses for planning, or unlocks them, which discards the plan (FR-TP-1). This and the three
+     * below are for the organiser and group admins only. Fails with 409 `night-closed` once the night is over.
+     */
+    lockNight: async (credentials: Credentials, nightId: string, locked: boolean) =>
+      parsed(await send('PATCH', nightPath(nightId), credentials, { locked }), nightDetailSchema),
+    /** Everyone who said Yes or Maybe, with their rankings (FR-RP-6). */
+    getResponses: async (credentials: Credentials, nightId: string) =>
+      parsed(await send('GET', `${nightPath(nightId)}/responses`, credentials, undefined), nightResponsesSchema),
+    /** The plan as last saved, and who has not replied. */
+    getPlanning: async (credentials: Credentials, nightId: string) =>
+      parsed(await send('GET', `${nightPath(nightId)}/plans`, credentials, undefined), planningSchema),
+    /**
+     * Saves the whole plan, as a draft or published to the group (FR-TP-4). Safe to repeat with the same ID.
+     * Fails with 409, saving nothing: `plan-outdated` when it seats someone no longer coming, `night-closed`
+     * when the night is not locked or changed meanwhile, or `not-publishable`.
+     */
+    savePlan: async (credentials: Credentials, nightId: string, plan: SavePlanBody) =>
+      parsed(await send('POST', `${nightPath(nightId)}/plans`, credentials, plan), planningSchema),
+    /** The published plan, for every member (FR-TP-7), or null when there is none. */
+    getPlan: async (credentials: Credentials, nightId: string) =>
+      parsed(await send('GET', `${nightPath(nightId)}/plan`, credentials, undefined), publishedPlanSchema),
     /** The group's past locations that start with `typed` (FR-GN-2). */
     listLocations: async (credentials: Credentials, groupId: string, typed: string) =>
       parsed(

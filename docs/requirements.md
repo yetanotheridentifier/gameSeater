@@ -75,10 +75,10 @@ Both groups share one app, but every night belongs to a group, and only members 
 
 | ID | Requirement | MVP |
 | --- | --- | --- |
-| FR-TP-1 | The organiser can lock responses, then generate a table plan. Unlocking is allowed. | Yes |
+| FR-TP-1 | The organiser or a group admin can lock responses, then generate a table plan. Unlocking is allowed. | Yes |
 | FR-TP-2 | The optimiser seats every Yes player at exactly one table and each Maybe player at one table or none. Each table runs one game and seats at least one teacher who ranked it (see Table optimiser). | Yes |
 | FR-TP-3 | The plan shows each table’s game, players, teacher, and each player’s rank for their game, marks Maybe players, and lists any warnings (no teacher, off-count table, unranked seat, Maybe left unseated). | Yes |
-| FR-TP-4 | The organiser can move a player between tables by hand; the plan re-scores live and re-checks the rules. A plan cannot be published while any table is outside its min or max player count. Other warnings (no teacher, unseated Maybe, unranked seat) allow publishing; a table with no teacher is shown as such to members and in the export. Changes after publishing stay a draft until the organiser taps Publish changes. | Yes |
+| FR-TP-4 | The organiser or a group admin can move a player between tables by hand; the plan re-scores live and re-checks the rules. A plan cannot be published while any table is outside its min or max player count. Other warnings (no teacher, unseated Maybe, unranked seat) allow publishing; a table with no teacher is shown as such to members and in the export. Changes after publishing stay a draft until one of them taps Publish changes. | Yes |
 | FR-TP-5 | A table must reach its minimum count with Yes players alone, so a Maybe not turning up never leaves a game short. A teacher must also be a Yes player. | Yes |
 | FR-TP-6 | Export the plan as plain text with one tap (copy to clipboard and the native share sheet). Maybe players are marked “(if coming)”. | Yes |
 | FR-TP-7 | Publish the plan in the app: members see every table with their own highlighted, and night detail shows “Your table”. Individual ranks stay hidden. | Yes |
@@ -182,7 +182,7 @@ Location suggestions come from `SELECT DISTINCT location FROM nights` filtered b
 | `PATCH /suggestions/:id` | Suggester; admin to withdraw only | Edit or withdraw |
 | `PUT /nights/:id/my-response` | Member (self) | Attendance plus the full ranked list, in one transaction |
 | `GET /nights/:id/my-response` | Member (self) | Own response |
-| `POST /nights/:id/plans` | Organiser | Save a plan; optionally publish |
+| `POST /nights/:id/plans` | Organiser or admin | Save a plan; optionally publish |
 | `GET /groups/:id/locations?q=` | Member | Type-ahead |
 | `GET /groups/:id/games?q=` | Member | Type-ahead for game names |
 

@@ -31,6 +31,10 @@ describe('warningText', () => {
     )
   })
 
+  it('a Yes player with no seat, which only a plan edited by hand has', () => {
+    expect(warningText({ type: 'yes-unseated', playerId: 'Dan W' })).toBe('Dan W: said Yes, not seated')
+  })
+
   it('a Maybe with no seat, as the plan screens word it', () => {
     expect(warningText({ type: 'maybe-unseated', playerId: 'Fran O' })).toBe(
       'Fran O: Maybe, not seated. No running game they ranked has a free seat',

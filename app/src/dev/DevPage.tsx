@@ -8,7 +8,7 @@ import {
   type OptimiserInput,
   type TwoStageResult,
 } from '@gameseater/core'
-import type { SolveReply } from './solveClient.ts'
+import type { SolveReply } from '../tables/solveClient.ts'
 import { warningText } from './warningText.ts'
 
 export type { SolveReply }

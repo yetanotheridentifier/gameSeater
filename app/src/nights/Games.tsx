@@ -52,7 +52,7 @@ export default function Games({ night, player, api, onChanged, onRankGame }: Pro
   }
 
   return (
-    <section aria-label="Games suggested" className="flex min-h-0 flex-1 flex-col">
+    <section aria-label="Games suggested" className={`flex flex-1 flex-col ${games.length > 0 ? 'min-h-38' : 'min-h-fit'}`}>
       {games.length > 0 ? (
         <>
           <div className="flex items-center justify-between pr-2 pl-4">

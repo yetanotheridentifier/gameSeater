@@ -1,4 +1,4 @@
-import { compareGames } from './score.ts'
+import { compareGames, sortedYesPlayers } from './score.ts'
 import type { MaybePlan, OptimiserInput, Plan, Warning } from './types.ts'
 
 /**
@@ -6,8 +6,8 @@ import type { MaybePlan, OptimiserInput, Plan, Warning } from './types.ts'
  * on any plan, not only a solver's, so a plan edited by hand can be re-checked (FR-TP-4).
  *
  * Order: tables outside their range, then tables with no teacher, then unranked seats, each in
- * tie-break game order (unranked seats then by player id), then unseated Maybes by id. The warning
- * that blocks publishing comes first.
+ * tie-break game order (unranked seats then by player id), then Yes players with no seat, then
+ * unseated Maybes, each by id. The warning that blocks publishing comes first.
  */
 export function planWarnings(input: OptimiserInput, plan: Plan, maybes: MaybePlan): Warning[] {
   const players = new Map(input.players.map((p) => [p.id, p]))
@@ -35,7 +35,11 @@ export function planWarnings(input: OptimiserInput, plan: Plan, maybes: MaybePla
       }
     }
   }
-  const unseated = [...maybes.unseated].sort().map((id): Warning => ({ type: 'maybe-unseated', playerId: id }))
+  const seated = new Set(plan.tables.flatMap((t) => t.playerIds))
+  const unseated = [
+    ...sortedYesPlayers(input).filter((p) => !seated.has(p.id)).map((p): Warning => ({ type: 'yes-unseated', playerId: p.id })),
+    ...[...maybes.unseated].sort().map((id): Warning => ({ type: 'maybe-unseated', playerId: id })),
+  ]
   return [...offCount, ...noTeacher, ...unranked, ...unseated]
 }
 

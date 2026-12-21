@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api.ts'
 import Nights, { type NightsApi } from './Nights.tsx'
+import { planCalls } from '../tables/fixtures.ts'
 
 afterEach(() => {
   cleanup()
@@ -52,6 +53,9 @@ const seen = (overrides: Partial<NightDetail> = {}): NightDetail => ({
   canSuggest: true,
   canEdit: false,
   canDelete: false,
+  canPlan: false,
+  tablesPublished: false,
+  yourTable: null,
   ...overrides,
 })
 
@@ -76,6 +80,7 @@ function fakeApi() {
     withdrawGame: vi.fn<NightsApi['withdrawGame']>(async () => seen()),
     getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => ({ attendance: null, ranking: [] })),
     saveMyResponse: vi.fn<NightsApi['saveMyResponse']>(async () => seen()),
+    ...planCalls(),
   }
 }
 

@@ -129,6 +129,8 @@ export interface Stage2Solver {
  *   seated there. The only warning that blocks publishing (FR-TP-4).
  * - `no-teacher`: a running table with no Yes player who ranked its game and can teach it.
  * - `unranked-seat`: a player seated at a game they did not rank.
+ * - `yes-unseated`: a Yes player with no seat. The solver always seats them, so only a plan edited by hand
+ *   has this.
  * - `maybe-unseated`: a Maybe with no seat ("unseated, if coming").
  */
 export type Warning =
@@ -136,6 +138,7 @@ export type Warning =
   | { type: 'off-count'; gameId: string; side: 'above-max'; seated: number; max: number }
   | { type: 'no-teacher'; gameId: string }
   | { type: 'unranked-seat'; gameId: string; playerId: string }
+  | { type: 'yes-unseated'; playerId: string }
   | { type: 'maybe-unseated'; playerId: string }
 
 export type WarningType = Warning['type']

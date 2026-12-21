@@ -29,11 +29,13 @@ describe('authorisation matrix', () => {
   )
 
   it.each(cases)('$name as $caller gives $status', async ({ row, caller, status }) => {
-    const identity = await callerSetups[caller]({
+    const context = {
       fetch: server.fetch,
       harness: server.harness,
       issueCreationCode: () => issueCreationCode(server.harness),
-    })
+    }
+    const identity = await callerSetups[caller](context)
+    await row.before?.(context, identity)
     const extra = row.request?.(identity) ?? {}
     const response = await server.fetch(fillPath(row.path, identity.params), {
       method: row.method,

@@ -2,11 +2,16 @@
 
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
 
+const wideButton = `flex h-touch-min w-full items-center justify-center rounded-md text-headline ${focusRing}`
+
 /** The one primary action: full width, accent fill, headline text. */
-export const primaryButton = `flex h-touch-min w-full items-center justify-center rounded-md bg-accent text-headline text-on-accent disabled:opacity-50 ${focusRing}`
+export const primaryButton = `${wideButton} bg-accent text-on-accent disabled:opacity-50`
+
+/** The primary action while something on the screen has to be fixed first, as on PlanWarning. */
+export const blockedButton = `${wideButton} bg-separator/45 text-ink-muted`
 
 /** The same shape for a destructive confirmation. */
-export const destructiveButton = `flex h-touch-min w-full items-center justify-center rounded-md bg-warning text-headline text-on-accent disabled:opacity-50 ${focusRing}`
+export const destructiveButton = `${wideButton} bg-warning text-on-accent disabled:opacity-50`
 
 /** A text-only action in the accent colour. */
 export const textButton = `flex min-h-touch-min items-center justify-center px-2 text-body text-accent disabled:opacity-50 ${focusRing}`

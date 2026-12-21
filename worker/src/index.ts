@@ -4,6 +4,7 @@ import { handleError } from './errors.ts'
 import { bodyCap, limitWritesByIp } from './limits.ts'
 import { groups } from './groups.ts'
 import { nights, purgeNights } from './nights.ts'
+import { plans } from './plans.ts'
 import { players } from './players.ts'
 import { responses } from './responses.ts'
 import { suggestions } from './suggestions.ts'
@@ -23,6 +24,7 @@ app.route('/', groups)
 app.route('/', nights)
 app.route('/', suggestions)
 app.route('/', responses)
+app.route('/', plans)
 
 app.onError(handleError)
 

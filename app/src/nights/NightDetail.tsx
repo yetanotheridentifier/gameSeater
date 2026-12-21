@@ -1,12 +1,22 @@
-import { nightIdSchema, nightLink, nightTime, type NightDetail as Night, type Reply } from '@gameseater/core'
+import {
+  nightIdSchema,
+  nightLink,
+  nightTime,
+  type NightDetail as Night,
+  type PublishedTable,
+  type Reply,
+} from '@gameseater/core'
 import { useEffect, useState } from 'react'
 import { ApiError } from '../api.ts'
 import { ActionSheet } from '../dialogs.tsx'
-import { Ban, ChevronRight, Link, Lock, Pencil, Pin, Share, Trash, Users } from '../icons.tsx'
+import { Ban, ChevronRight, Link, Lock, Pencil, Pin, Share, TableTop, Trash, Users } from '../icons.tsx'
 import type { StoredPlayer } from '../player.ts'
 import ScreenHeader, { headerButton } from '../ScreenHeader.tsx'
 import { shareLink } from '../shareLink.ts'
 import StateMessage from '../states/StateMessage.tsx'
+import { plural } from '../tables/planText.ts'
+import PlanTables from '../tables/PlanTables.tsx'
+import Tables from '../tables/Tables.tsx'
 import { footerAction, listRow, primaryButton, sheetAction, toast } from '../ui.ts'
 import { useConfirm } from '../useConfirm.ts'
 import { AttendanceControl } from './Attendance.tsx'
@@ -27,8 +37,9 @@ type Props = {
 
 /**
  * S6, Night: when and where, the share link (FR-GN-6), a one-tap reply (FR-RP-1), who is coming, Edit
- * night for whoever manages it (FR-GN-4), the games suggested (FR-GS-1), and My response (S9). A night the
- * server does not give this player shows that the link does not work (S16).
+ * night and Plan tables (S10) for whoever manages it (FR-GN-4, FR-TP-1), the games suggested (FR-GS-1), and
+ * My response (S9), or the tables once they are published (FR-TP-7). A night the server does not give this
+ * player shows that the link does not work (S16).
  */
 export default function NightDetail({ player, nightId, api, onBack }: Props) {
   const { id, secret } = player
@@ -37,8 +48,8 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
   const [failure, setFailure] = useState<'unavailable' | 'connection' | null>(isId ? null : 'unavailable')
   const [editing, setEditing] = useState(false)
   const [copied, setCopied] = useState(false)
-  /** The screen open over the night: who's coming, or My response, perhaps to rank one game. */
-  const [over, setOver] = useState<'attendees' | { rank?: string } | null>(null)
+  /** The screen open over the night: who's coming, its tables, or My response, perhaps to rank one game. */
+  const [over, setOver] = useState<'attendees' | 'plan' | 'tables' | { rank?: string } | null>(null)
   /** A reply on its way to the server. */
   const [replying, setReplying] = useState<Reply | null>(null)
   const [replyFailed, setReplyFailed] = useState(false)
@@ -75,6 +86,22 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
     return <CancelledNight night={night} date={date} time={time} onBack={onBack} onDeleteNight={deleteNight} />
   }
   if (over === 'attendees') return <Attendees night={night} onBack={() => setOver(null)} />
+  if (over === 'tables') return <Tables player={player} night={night} api={api} onBack={() => setOver(null)} />
+  if (over === 'plan') {
+    return (
+      <PlanTables
+        player={player}
+        nightId={night.id}
+        api={api}
+        onClose={now => {
+          if (now) setNight(now)
+          setOver(null)
+          // Publishing changes what the night shows, and planning may have learnt nothing of the rest.
+          api.getNight({ id, secret }, night.id).then(setNight, () => {})
+        }}
+      />
+    )
+  }
   if (over) {
     return (
       <MyResponse
@@ -112,6 +139,8 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
 
   const coming = comingCounts(night)
   const locked = night.status === 'locked'
+  const replies = night.attendees.length + night.declined
+  const { yourTable } = night
 
   return (
     <div className="flex h-full flex-col">
@@ -129,7 +158,8 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
           </button>
         }
       />
-      <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pt-4">
+      {/* The games take what height is left and scroll; on a phone too short for that, the whole night does. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-4">
         {locked && (
           <p role="status" className="flex items-center gap-2 text-callout">
             <span className="flex-none text-ink-muted">
@@ -147,6 +177,20 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
             <span className="min-w-0 wrap-anywhere">{night.location}</span>
           </p>
         </div>
+        {yourTable && (
+          <button
+            type="button"
+            className="flex shrink-0 items-center gap-3 rounded-md bg-highlight px-4 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            onClick={() => setOver('tables')}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-footnote text-ink-muted">Your table</span>
+              <span className="block text-headline wrap-anywhere">{yourTable.gameName}</span>
+              <span className="block text-callout wrap-anywhere">{yourTableText(yourTable)}</span>
+            </span>
+            <ChevronRight className="flex-none text-ink-muted" />
+          </button>
+        )}
         {copied && (
           <div role="status" className={toast}>
             Copied. Paste it into your group chat.
@@ -174,21 +218,41 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
           </span>
           <ChevronRight className="flex-none text-control-border" />
         </button>
-        {night.canEdit && (
-          <div className="overflow-hidden rounded-md bg-surface">
-            <button type="button" className={`${listRow} text-accent`} onClick={() => setEditing(true)}>
-              <Pencil />
-              <span className="min-w-0 flex-1 text-body">Edit night</span>
-              <ChevronRight className="text-control-border" />
-            </button>
+        {(night.canEdit || night.canPlan) && (
+          <div className="shrink-0 divide-y divide-separator overflow-hidden rounded-md bg-surface">
+            {night.canPlan && (
+              <button type="button" className={`${listRow} text-accent`} onClick={() => setOver('plan')}>
+                <TableTop />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-body">Plan tables</span>
+                  <span className="block text-footnote text-ink-muted">
+                    {night.tablesPublished
+                      ? 'Published'
+                      : `${plural(replies, 'response')} · ${locked ? 'locked' : 'not locked'}`}
+                  </span>
+                </span>
+                <ChevronRight className="text-control-border" />
+              </button>
+            )}
+            {night.canEdit && (
+              <button type="button" className={`${listRow} text-accent`} onClick={() => setEditing(true)}>
+                <Pencil />
+                <span className="min-w-0 flex-1 text-body">Edit night</span>
+                <ChevronRight className="text-control-border" />
+              </button>
+            )}
           </div>
         )}
         <Games night={night} player={player} api={api} onChanged={setNight} onRankGame={rank => setOver({ rank })} />
       </div>
       {(night.canSuggest || locked) && (
         <div className="border-t border-separator bg-surface px-4 py-2">
-          <button type="button" className={primaryButton} onClick={() => setOver({})}>
-            My response
+          <button
+            type="button"
+            className={primaryButton}
+            onClick={() => setOver(night.tablesPublished ? 'tables' : {})}
+          >
+            {night.tablesPublished ? 'See all tables' : 'My response'}
           </button>
         </div>
       )}
@@ -211,6 +275,12 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
       )}
     </div>
   )
+}
+
+/** "Jim B teaching · 4 players" */
+function yourTableText({ players }: PublishedTable): string {
+  const teacher = players.find(({ teaching }) => teaching)
+  return `${teacher ? `${teacher.displayName} teaching` : 'No teacher'} · ${plural(players.length, 'player')}`
 }
 
 /** Edit night (S7), with Cancel night and, for a group admin, Delete night, each asking first. */
