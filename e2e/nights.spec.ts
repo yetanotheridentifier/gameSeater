@@ -96,3 +96,40 @@ test('a share link that is not for this player says so, and shows no ID', async 
   await page.getByRole('button', { name: 'Go to my nights' }).click()
   await expect(page.getByRole('heading', { name: 'Nights' })).toBeVisible()
 })
+
+// An iPhone with a Dynamic Island reports about 59 to 62 px of top inset, and the app draws under it
+// (viewport-fit=cover). Headless Chromium reports none, so the inset is emulated over CDP.
+for (const inset of [0, 62]) {
+  test(`a form sheet sits clear below a ${inset} px top inset`, async ({ page }) => {
+    await fakeWorker(page)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: inset } })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'New night' }).click()
+    const sheet = page.getByRole('dialog', { name: 'New night' })
+    await expect(sheet).toBeVisible()
+    for (const name of ['Cancel', 'Create']) {
+      const box = await sheet.getByRole('button', { name }).boundingBox()
+      expect(box?.y, `${name} top`).toBeGreaterThanOrEqual(inset + 8)
+    }
+    // With no inset the sheet stays where the design puts it, 64 px down.
+    const top = (await sheet.boundingBox())?.y ?? 0
+    expect(top).toBeGreaterThanOrEqual(Math.max(64, inset + 12))
+    if (inset === 0) expect(top).toBeLessThanOrEqual(64)
+  })
+}
+
+test('the tab bar runs to the bottom edge, with its labels clear of the home indicator', async ({ page }) => {
+  await fakeWorker(page)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, bottom: 34 } })
+  await page.goto('/')
+  const nav = page.getByRole('navigation', { name: 'Tabs' })
+  await expect(nav).toBeVisible()
+  const viewport = page.viewportSize()!.height
+  const bar = (await nav.boundingBox())!
+  expect(bar.y + bar.height, 'the bar ends at the bottom of the viewport').toBeCloseTo(viewport, 0)
+  const label = (await nav.getByRole('button', { name: 'Nights' }).boundingBox())!
+  expect(label.y + label.height, 'the labels end above the inset').toBeLessThanOrEqual(viewport - 34)
+  expect(label.y + label.height, 'with no extra gap').toBeGreaterThanOrEqual(viewport - 34 - 1)
+})

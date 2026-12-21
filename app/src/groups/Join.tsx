@@ -3,7 +3,7 @@ import { Link, Mark } from '../icons.tsx'
 import { primaryButton, textButton, toast } from '../ui.ts'
 
 const screen =
-  'flex h-dvh flex-col px-6 pt-[calc(env(safe-area-inset-top)+--spacing(3))] pb-[calc(env(safe-area-inset-bottom)+--spacing(2))]'
+  'flex h-app flex-col px-6 pt-[calc(env(safe-area-inset-top)+--spacing(3))] pb-[calc(env(safe-area-inset-bottom)+--spacing(2))]'
 
 /** S4, Join group: shown only once the server has checked the invite link's code (FR-GR-2). */
 export function Join({
