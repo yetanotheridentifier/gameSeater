@@ -7,6 +7,9 @@ const wideButton = `flex h-touch-min w-full items-center justify-center rounded-
 /** The one primary action: full width, accent fill, headline text. */
 export const primaryButton = `${wideButton} bg-accent text-on-accent disabled:opacity-50`
 
+/** The quieter action beside a primary one, as Copy is beside Share. */
+export const secondaryButton = `${wideButton} bg-separator/45 text-ink disabled:opacity-50`
+
 /** The primary action while something on the screen has to be fixed first, as on PlanWarning. */
 export const blockedButton = `${wideButton} bg-separator/45 text-ink-muted`
 

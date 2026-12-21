@@ -11,6 +11,7 @@ import {
   blocksPublishing,
   PLAN_LIMITS,
   planInput,
+  samePlan,
   savePlanBodySchema,
   type Planning,
   type PlanTable,
@@ -51,18 +52,21 @@ async function answerPlanning(c: Context<NightsEnv>, status: 200 | 201 = 200) {
       .bind(c.var.night.id),
     db.prepare(`SELECT p.plan_json FROM ${LIVE_PLANS} ORDER BY p.seq DESC LIMIT 1`).bind(c.var.night.id),
     db
-      .prepare(`SELECT p.plan_json FROM ${LIVE_PLANS} AND p.published = 1 ORDER BY p.seq DESC LIMIT 1`)
+      // The two latest published: the one members see, and the one it replaced.
+      .prepare(`SELECT p.plan_json FROM ${LIVE_PLANS} AND p.published = 1 ORDER BY p.seq DESC LIMIT 2`)
       .bind(c.var.night.id),
   ])
-  const tablesIn = (result: typeof latest) => {
-    const row = result?.results[0]
+  const tablesIn = (result: typeof latest, i = 0) => {
+    const row = result?.results[i]
     return row ? (JSON.parse(row.plan_json) as PlanTable[]) : null
   }
   const tables = tablesIn(latest)
+  const [seen, before] = [tablesIn(shown), tablesIn(shown, 1)]
   return c.json(
     {
       notReplied: (silent?.results ?? []).map(row => row.display_name),
-      plan: tables && { tables, published: tablesIn(shown) },
+      plan: tables && { tables, published: seen },
+      updatedPlan: seen !== null && before !== null && !samePlan(seen, before),
     } satisfies Planning,
     status,
   )
@@ -104,12 +108,12 @@ plans.post('/nights/:nightId/plans', requirePlayer, requireNight, requireManager
          ON CONFLICT (id) DO NOTHING`,
       )
       .bind(id, player.id, JSON.stringify(tables), JSON.stringify(score), publish ? 1 : 0, now(), night.id, updatedAt),
-    // Keeps the latest versions, and the one members see however old it is.
+    // Keeps the latest versions, and the two published ones however old, so "Updated plan" is still known.
     db
       .prepare(
         `DELETE FROM plans WHERE night_id = ?1
            AND seq NOT IN (SELECT seq FROM plans WHERE night_id = ?1 ORDER BY seq DESC LIMIT ?2)
-           AND seq IS NOT (SELECT MAX(p.seq) FROM ${LIVE_PLANS} AND p.published = 1)`,
+           AND seq NOT IN (SELECT p.seq FROM ${LIVE_PLANS} AND p.published = 1 ORDER BY p.seq DESC LIMIT 2)`,
       )
       .bind(night.id, PLAN_LIMITS.versionsPerNight),
   ])

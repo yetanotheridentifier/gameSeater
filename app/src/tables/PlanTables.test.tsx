@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api.ts'
 import type { NightsApi } from '../nights/Nights.tsx'
-import { BRASS, CASCADIA, drafted, locked, me, night, NIGHT, playerNamed, responses, seat } from './fixtures.ts'
+import { BRASS, CASCADIA, drafted, locked, me, night, NIGHT, playerNamed, published, responses, seat } from './fixtures.ts'
 import PlanTables from './PlanTables.tsx'
 
 /** S10, planning: lock, plan, move players and publish (FR-TP-1 to 4). The solver itself is tested in core and e2e. */
@@ -35,6 +35,7 @@ function setup({
     getNight: vi.fn<NightsApi['getNight']>(async () => now.night),
     getResponses: vi.fn<NightsApi['getResponses']>(async () => now.replies),
     getPlanning: vi.fn<NightsApi['getPlanning']>(async () => planning()),
+    getPlan: vi.fn<NightsApi['getPlan']>(async () => published),
     lockNight: vi.fn<NightsApi['lockNight']>(async (_, __, lock) => {
       now.night = lock ? locked() : night()
       if (!lock) now.plan = null
@@ -123,7 +124,7 @@ describe('before locking', () => {
 
   it('says when it cannot load', async () => {
     const getNight = async () => Promise.reject(new Error('offline'))
-    const api = { getNight, getResponses: vi.fn(), getPlanning: vi.fn(), lockNight: vi.fn(), savePlan: vi.fn() }
+    const api = { getNight, getResponses: vi.fn(), getPlanning: vi.fn(), getPlan: vi.fn(), lockNight: vi.fn(), savePlan: vi.fn() }
     render(<PlanTables player={me} nightId={NIGHT} api={api} solve={vi.fn()} onClose={() => {}} />)
     expect(await screen.findByText("Couldn't load the plan. Check your connection.")).toBeTruthy()
   })
@@ -291,7 +292,9 @@ describe('publishing', () => {
     expect(await screen.findByText('Published')).toBeTruthy()
     expect(screen.getByText('Members can see this plan')).toBeTruthy()
     expect(api.savePlan.mock.calls.map(([, , body]) => [body.tables, body.publish])).toEqual([[drafted, true]])
-    expect(screen.queryByRole('button', { name: /Publish|Share/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Publish/ })).toBeNull()
+    // Where Publish was, the way to tell the group.
+    expect(button('Share as text')).toBeTruthy()
   })
 
   it('keeps an edit to a published plan as a draft until Publish changes', async () => {
@@ -317,6 +320,34 @@ describe('publishing', () => {
     expect(await screen.findByText("Couldn't publish. Try again.")).toBeTruthy()
     expect(screen.queryByText('Published')).toBeNull()
     expect(button('Publish to the group').disabled).toBe(false)
+  })
+})
+
+describe('sharing the plan as text (FR-TP-6)', () => {
+  it('is offered once the plan is published, opens Share plan, and Back returns to the tables', async () => {
+    const { api } = setup(live)
+    await screen.findByText('Published')
+    press('Share as text')
+    expect(await title('Share plan')).toBeTruthy()
+    expect(api.getPlan).toHaveBeenCalledTimes(1)
+    press('Back')
+    expect(await title('Tables')).toBeTruthy()
+    expect(screen.getByText('Published')).toBeTruthy()
+  })
+
+  it('is not offered for a draft, nor before there is a plan, since members have nothing to be told', async () => {
+    setup(draft)
+    await title('Tables')
+    expect(screen.queryByRole('button', { name: /^Share/ })).toBeNull()
+  })
+
+  it('still shares what members see while there are changes not yet published', async () => {
+    setup(live)
+    await screen.findByText('Published')
+    move('Fran O', 'Cascadia')
+    expect(screen.getByRole('button', { name: 'Publish changes' })).toBeTruthy()
+    press('Share the plan members see')
+    expect(await title('Share plan')).toBeTruthy()
   })
 })
 

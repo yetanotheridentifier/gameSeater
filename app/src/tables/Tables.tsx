@@ -1,4 +1,4 @@
-import { nightTime, type NightDetail as Night, type PublishedPlan } from '@gameseater/core'
+import { NO_TEACHER, nightTime, type NightDetail as Night, type PublishedPlan } from '@gameseater/core'
 import { useEffect, useState } from 'react'
 import type { NightsApi } from '../nights/Nights.tsx'
 import type { StoredPlayer } from '../player.ts'
@@ -6,8 +6,6 @@ import ScreenHeader from '../ScreenHeader.tsx'
 import { toast } from '../ui.ts'
 import { countsText } from './planText.ts'
 import TableCard, { seatItem, SeatName, seatRow, Teaching } from './TableCard.tsx'
-
-const NO_TEACHER = 'No teacher: someone will need to learn the rules first'
 
 /**
  * S10 as every member sees it once the plan is published (FR-TP-7): each table, their own first and

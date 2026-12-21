@@ -7,7 +7,7 @@ flow of a request.
 
 | Package | Holds |
 | --- | --- |
-| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the group, night, suggestion, response and table plan schemas (`groups.ts`, `nights.ts`, `suggestions.ts`, `responses.ts`, `plans.ts`), how a plan is scored and checked (`plans.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
+| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the group, night, suggestion, response and table plan schemas (`groups.ts`, `nights.ts`, `suggestions.ts`, `responses.ts`, `plans.ts`), how a plan is scored and checked (`plans.ts`), the text export of a published plan (`planExport.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
 | `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts`, `src/groups.ts`, `src/nights.ts`, `src/suggestions.ts`, `src/responses.ts` and `src/plans.ts` hold the endpoints, and `src/index.ts` also runs the daily purge of old nights; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
 | `app` | The PWA. `src/api.ts` is the only module that calls the Worker; `src/player.ts` keeps this device's identity in localStorage; screens live under `src/onboarding/`, `src/nights/`, `src/tables/` (with the optimiser's Web Worker), `src/groups/` and `src/me/`, shared states under `src/states/`, sheets and dialogs in `src/dialogs.tsx`; `src/TurnstileWidget.tsx` renders Cloudflare's widget |
 
@@ -201,7 +201,8 @@ insert asks that the night is still locked and has not changed since those respo
 **Saving.** Every save is a new row, never a change to an old one, with an ID made by the client so that a
 retry stores nothing twice. The latest is the draft; the latest published one is what members see, so moves
 made after publishing change nothing for them until Publish changes. The last 20 versions
-(`PLAN_LIMITS.versionsPerNight`) and the published one are kept.
+(`PLAN_LIMITS.versionsPerNight`) and the two latest published ones are kept: the second is how the
+Worker knows a published plan replaced a different one (`updatedPlan`, below).
 
 **Who sees what.** Members get the published plan only, from `GET /nights/:nightId/plan`: each table's
 number, game and best count, and its players' names, who is teaching and who is a Maybe. No picks, score or
@@ -217,6 +218,22 @@ puts their own table first. Planning saves the draft after the solve and after e
 time: moves made while one is on its way are sent together as the newest plan. A move is chosen from a
 sheet that says the player's pick and what the move breaks, so it works by keyboard and screen reader; it is
 announced, and the focus goes with the player. The words for scores, warnings and moves are in `planText.ts`.
+
+**Sharing as text** (S11, `SharePlan.tsx`). The organiser and group admins can turn the published plan into
+plain text. `planExportText` in `packages/core/src/planExport.ts` builds it from what members get from
+`GET /nights/:nightId/plan`, so it holds nothing a member cannot see: the night (group, date and 24-hour time
+in the viewer's zone, location), each table with its teacher, "(if coming)" after a Maybe and "Former player"
+for someone who has gone, a "No teacher" line for a table without one, and `Full plan: <link>` from
+`nightLink`, which carries only the night's ID. Nobody without a seat is named. The screen reads the plan
+and `updatedPlan` when it opens, so the text is ready before a tap: iOS refuses the share sheet after any
+wait. Share (`shareText` in `shareLink.ts`) hands over the text alone, link included, and copies it where
+there is no share sheet; closing the sheet is not an error. While there are changes not yet published,
+the planning screen still offers the plan members see, never the draft.
+
+`updatedPlan` is a field of `GET /nights/:nightId/plans` (and of the answer to a save), and the text starts
+"Updated plan" when it is true. It is true when the night's two latest live published versions differ.
+Unlocking retires every version, so the first plan published after planning afresh is not an update. It is
+optional in the schema so the app still reads an older Worker's answer.
 
 ## Data model
 
@@ -358,7 +375,7 @@ keeps working with a newer Worker that has added a field.
 | `PUT /nights/:nightId/my-response` | Members of its group | The same, with an attendance | 200 with the night; 409 `game-gone` when a ranked game is not a live one of the night, or `night-closed`; nothing is saved on any refusal |
 | `GET /nights/:nightId/responses` | The organiser and group admins | | 200 `[{ "playerId", "displayName", "attendance", "ranking" }]` for everyone who said Yes or Maybe; 403 for another member |
 | `GET /nights/:nightId/plan` | Members of its group | | 200 `[{ "number", "gameName", "preferredPlayers", "yours", "players": [{ "displayName", "you", "maybe", "teaching" }] }]`, or `null` when no plan is published; `displayName` is `null` for a former player |
-| `GET /nights/:nightId/plans` | The organiser and group admins | | 200 `{ "notReplied": [names], "plan": { "tables": [{ "gameId", "playerIds" }], "published" } }`: the plan as last saved, and the published tables or `null`; `plan` is `null` when none is saved since the last lock; 403 for another member |
+| `GET /nights/:nightId/plans` | The organiser and group admins | | 200 `{ "notReplied": [names], "plan": { "tables": [{ "gameId", "playerIds" }], "published" }, "updatedPlan" }`: the plan as last saved, and the published tables or `null`; `plan` is `null` when none is saved since the last lock; `updatedPlan` is true when the published plan replaced a different one since the last lock; 403 for another member |
 | `POST /nights/:nightId/plans` | The organiser and group admins | `{ "id", "tables", "publish" }` | 201 with the same; 200 when the same player retries the same save; 403 for another member; 409 `night-closed` (not locked, over, or changed meanwhile), `plan-outdated`, `not-publishable` or `id-taken`; nothing is saved on any refusal |
 
 Every `/groups/:groupId`, `/nights/:nightId` and `/suggestions/:suggestionId` path answers 404 to a
