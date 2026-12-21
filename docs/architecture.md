@@ -153,10 +153,10 @@ Ranks run from 1 with no gaps or ties. `rankingOf` in `packages/core/src/optimis
 statement of that, used for the request, the answers and the optimiser's input. A No keeps its ranking,
 in case the player changes back, but it counts for nothing until they do.
 
-**Who sees what.** A ranking is seen by its own player and by the night's organiser, who gets them all
-from `GET /nights/:nightId/responses`; an admin who does not organise the night is refused. Every member
-sees, on the night, the names of those who said Yes or Maybe, how many said No, and for each game how
-many ranked it and how many of them can teach it.
+**Who sees what.** A ranking is seen by its own player, and by the night's organiser and the group's admins,
+who get them all from `GET /nights/:nightId/responses`. Every member sees, on the night, the names of
+those who said Yes or Maybe, how many said No, and for each game how many of those coming ranked it and
+how many can teach it. Only a Yes counts as a teacher, as in the optimiser (FR-TP-5).
 
 Whatever shows or counts players' replies reads them through `CURRENT_REPLIES` in `worker/src/nights.ts`,
 which joins to current members. A player who leaves or is removed disappears from the night, and their
@@ -299,7 +299,7 @@ keeps working with a newer Worker that has added a field.
 | `PATCH /suggestions/:suggestionId` | The suggester; group admins to withdraw only | The same fields without the ID, all replaced, or `{ "withdraw": true }` | 200 with the night, also when it is already withdrawn; 403 for any other member, and for an admin editing someone else's game; 404 for editing a withdrawn game; 409 `duplicate` or `night-closed` |
 | `GET /nights/:nightId/my-response` | Members of its group | | 200 `{ "attendance", "ranking": [{ "gameId", "rank", "canTeach" }] }`, the caller's own, first choice first; `attendance` is `null` before they reply |
 | `PUT /nights/:nightId/my-response` | Members of its group | The same, with an attendance | 200 with the night; 409 `game-gone` when a ranked game is not a live one of the night, or `night-closed`; nothing is saved on any refusal |
-| `GET /nights/:nightId/responses` | The night's organiser | | 200 `[{ "playerId", "displayName", "attendance", "ranking" }]` for everyone who said Yes or Maybe; 403 for any other member, admins included |
+| `GET /nights/:nightId/responses` | The organiser and group admins | | 200 `[{ "playerId", "displayName", "attendance", "ranking" }]` for everyone who said Yes or Maybe; 403 for another member |
 
 Every `/groups/:groupId`, `/nights/:nightId` and `/suggestions/:suggestionId` path answers 404 to a
 non-member, a removed member and an unknown group, night or suggestion alike.

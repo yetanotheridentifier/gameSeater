@@ -62,7 +62,7 @@ export const suggestionSchema = z.object({
   ...game,
   /** The caller suggested it and the night still takes changes: they may edit and withdraw it. */
   canEdit: z.boolean(),
-  /** How many of the members who said Yes or Maybe ranked it, and how many of those can teach it (FR-RP-6). */
+  /** How many who said Yes or Maybe ranked it, and how many of those who said Yes can teach it (FR-RP-6). */
   rankedBy: z.number().int().nonnegative(),
   teachers: z.number().int().nonnegative(),
 })

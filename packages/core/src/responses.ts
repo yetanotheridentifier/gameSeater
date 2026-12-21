@@ -39,7 +39,7 @@ export const myResponseSchema = z.object({
 export type MyResponse = z.infer<typeof myResponseSchema>
 
 /**
- * `GET /nights/:nightId/responses`, for the night's organiser only (FR-RP-6): everyone who said Yes or
+ * `GET /nights/:nightId/responses`, for the night's organiser and group admins (FR-RP-6): everyone who said Yes or
  * Maybe, with their ranking, as the optimiser takes it.
  */
 export const nightResponsesSchema = z.array(

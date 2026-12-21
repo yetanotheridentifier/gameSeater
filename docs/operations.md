@@ -146,7 +146,8 @@ its group's members (Jim B suggested Brass: Birmingham and Codenames). Seeding a
 were edited or withdrawn.
 
 `0005_responses.sql` loads a response to that night from each of the nine members: six Yes, two Maybe and
-one No (Gus L), with rankings that give the counts the night design shows. Seeding again puts them back.
+one No (Gus L), with rankings that give each game the "Ranked by" count the night design shows. Seeding again
+puts them back.
 
 To use the app as one of them, set the player in the browser's localStorage under
 `gameseater.player`, for example

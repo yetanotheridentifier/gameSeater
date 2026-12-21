@@ -26,11 +26,8 @@ import { parseBody } from './body.ts'
 import { notFound, now, requireMember, type MemberVariables } from './groups.ts'
 import { requirePlayer } from './identity.ts'
 
-/**
- * A night as one member sees it; whether they organise it; and whether they manage it, as its organiser
- * or an admin of its group.
- */
-type SeenNight = { night: NightDetail; organises: boolean; manages: boolean }
+/** A night as one member sees it, and whether they manage it, as its organiser or an admin of its group. */
+type SeenNight = { night: NightDetail; manages: boolean }
 export type NightsEnv = { Bindings: Env; Variables: MemberVariables & SeenNight }
 
 export const nights = new Hono<NightsEnv>()
@@ -83,7 +80,7 @@ type ReplyRow = { display_name: string; attendance: Reply }
 /**
  * The night as `playerId`, a current member of its group, sees it, with its games in the order they
  * were suggested; undefined if they are not a member. Of other players' responses it holds the names of
- * those coming, and counts: never a ranking (FR-RP-6).
+ * those coming, and counts: never a ranking. A teacher must have said Yes (FR-RP-6, FR-TP-5).
  */
 export async function seenNight(db: D1Database, nightId: string, playerId: string): Promise<SeenNight | undefined> {
   const row = await db
@@ -104,7 +101,8 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
            COALESCE(c.ranked_by, 0) AS ranked_by, COALESCE(c.teachers, 0) AS teachers
          FROM suggestions s
          LEFT JOIN (
-           SELECT f.suggestion_id, COUNT(*) AS ranked_by, SUM(f.can_teach) AS teachers FROM ${CURRENT_REPLIES}
+           SELECT f.suggestion_id, COUNT(*) AS ranked_by, SUM(f.can_teach AND r.attendance = 'yes') AS teachers
+           FROM ${CURRENT_REPLIES}
            JOIN preferences f ON f.night_id = r.night_id AND f.player_id = r.player_id
            WHERE r.night_id = ?1 AND r.attendance <> 'no' GROUP BY f.suggestion_id
          ) c ON c.suggestion_id = s.id
@@ -125,8 +123,7 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
       .filter(reply => reply.attendance === attendance)
       .map(reply => ({ displayName: reply.display_name, attendance }))
   const isAdmin = row.role === 'admin'
-  const organises = row.organiser_id === playerId
-  const manages = isAdmin || organises
+  const manages = isAdmin || row.organiser_id === playerId
   const canSuggest =
     row.status === 'open' && !nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, new Date())
   const night: NightDetail = {
@@ -147,7 +144,7 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
     canEdit: manages && row.status !== 'cancelled',
     canDelete: isAdmin,
   }
-  return { night, organises, manages }
+  return { night, manages }
 }
 
 /** Answers with the night as it now stands, or 404 if it has just gone. */
@@ -235,7 +232,6 @@ export const requireNight: MiddlewareHandler<NightsEnv> = async (c, next) => {
   const seen = nightId.success ? await seenNight(c.env.DB, nightId.data, c.var.player.id) : undefined
   if (!seen) return notFound(c)
   c.set('night', seen.night)
-  c.set('organises', seen.organises)
   c.set('manages', seen.manages)
   await next()
 }

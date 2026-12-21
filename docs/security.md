@@ -190,7 +190,7 @@ current join code and an unused creation code of its own:
 | `PATCH /suggestions/:suggestionId` (withdraw someone else's game) | members | 401 | 404 | 403 | 403 | 200 | 404 |
 | `GET /nights/:nightId/my-response` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `PUT /nights/:nightId/my-response` | members | 401 | 404 | 200 | 200 | 200 | 404 |
-| `GET /nights/:nightId/responses` | members | 401 | 404 | 403 | 200 | 403 | 404 |
+| `GET /nights/:nightId/responses` | members | 401 | 404 | 403 | 200 | 200 | 404 |
 
 A member who is not an admin gets 403 from `PATCH /groups/:groupId`, and from changing a night they
 do not manage: they can already see the group and the night, so 403 reveals nothing. Likewise only the
@@ -212,10 +212,10 @@ one, which all get 404. It also checks that being an admin of another group, or 
 of this one, gives no right to withdraw, and that one group's game names are never offered in another.
 
 **Rankings are private** (FR-RP-6, NFR-5). `my-response` takes no player ID, so it can only be the
-caller's own. Everyone's rankings go to the night's organiser alone: any other member gets 403, an admin
-who does not organise the night included. The night every member reads carries the names of those who said
+caller's own. Everyone's rankings go to the night's organiser and the group's admins: any other member
+gets 403, someone who was once an admin included. The night every member reads carries the names of those who said
 Yes or Maybe, a count of those who said No, and counts for each game. `worker/src/responses.test.ts` reads
-that answer as each kind of member and finds no rank, no player ID and no name of anyone who declined. The
+that answer as each kind of member, admins included, and finds no rank, no player ID and no name of anyone who declined. The
 counts can still give a ranking away in a very small group: if one player has replied, "Ranked by 1" is
 theirs, though never in what order.
 

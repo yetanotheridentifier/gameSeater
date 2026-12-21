@@ -68,7 +68,7 @@ export async function fakeWorker(page: Page, { games: names = [] }: { games?: st
       ...summary(id),
       suggestions: [...games.values()].map(game => {
         const ranked = coming ? ranking.find(({ gameId }) => gameId === game.id) : undefined
-        return { ...game, rankedBy: ranked ? 1 : 0, teachers: ranked?.canTeach ? 1 : 0 }
+        return { ...game, rankedBy: ranked ? 1 : 0, teachers: ranked?.canTeach && attendance === 'yes' ? 1 : 0 }
       }),
       attendees: coming ? [{ displayName: player.displayName, attendance }] : [],
       declined: attendance === 'no' ? 1 : 0,

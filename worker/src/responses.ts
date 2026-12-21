@@ -1,10 +1,10 @@
 /**
  * The response endpoints (FR-RP-1 to 6): a player's own response to a night, read and saved whole, and
- * everyone's for the night's organiser. Mounted at the root, so the paths here are the full paths the
+ * everyone's for whoever manages the night. Mounted at the root, so the paths here are the full paths the
  * authorisation matrix names.
  *
- * Rankings are private: a player's own go to them, and everyone's to the organiser alone, not to other
- * members or to an admin who does not organise the night. What the rest see is in `seenNight` (nights.ts).
+ * Rankings are private: a player's own go to them, and everyone's to the night's organiser and the
+ * group's admins, not to other members. What the rest see is in `seenNight` (nights.ts).
  */
 import { saveResponseBodySchema, type MyResponse, type NightResponses, type Reply } from '@gameseater/core'
 import { Hono } from 'hono'
@@ -81,9 +81,12 @@ responses.put('/nights/:nightId/my-response', requirePlayer, requireNight, async
   return seen.night.canSuggest ? c.json({ error: 'game-gone' }, 409) : nightClosed(c)
 })
 
-/** Everyone who said Yes or Maybe, with their ranking, in the order they joined the group. */
+/**
+ * Everyone who said Yes or Maybe, with their ranking, in the order they joined the group: for the night's
+ * organiser and group admins; another member gets 403.
+ */
 responses.get('/nights/:nightId/responses', requirePlayer, requireNight, async c => {
-  if (!c.var.organises) return c.json({ error: 'forbidden' }, 403)
+  if (!c.var.manages) return c.json({ error: 'forbidden' }, 403)
   const db = c.env.DB
   const nightId = c.var.night.id
   const [players, preferences] = await db.batch([

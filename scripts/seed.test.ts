@@ -253,16 +253,17 @@ describe('seed runner', () => {
       expect(
         query(
           persist,
-          `SELECT s.name, COUNT(*) AS ranked, SUM(p.can_teach) AS teachers FROM preferences p
+          `SELECT s.name, COUNT(*) AS ranked, SUM(p.can_teach AND r.attendance = 'yes') AS teachers
+           FROM preferences p JOIN responses r ON r.night_id = p.night_id AND r.player_id = p.player_id
            JOIN suggestions s ON s.id = p.suggestion_id GROUP BY s.id ORDER BY s.created_at`,
         ),
       ).toEqual([
         { name: 'Brass: Birmingham', ranked: 5, teachers: 2 },
-        { name: 'Cascadia', ranked: 4, teachers: 3 },
+        { name: 'Cascadia', ranked: 4, teachers: 2 },
         { name: 'Ark Nova', ranked: 3, teachers: 1 },
         { name: 'Heat', ranked: 3, teachers: 0 },
-        { name: 'Wingspan', ranked: 2, teachers: 2 },
-        { name: 'Codenames', ranked: 2, teachers: 2 },
+        { name: 'Wingspan', ranked: 2, teachers: 1 },
+        { name: 'Codenames', ranked: 2, teachers: 1 },
       ])
     }
     expectSeeded()

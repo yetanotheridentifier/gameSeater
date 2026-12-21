@@ -218,7 +218,8 @@ describe('what others see', () => {
       expect(night.declined).toBe(1)
       expect(counts(night)).toEqual([
         ['Brass: Birmingham', 2, 1],
-        ['Heat', 3, 1],
+        // The admin ranked it and can teach it, but is only a Maybe.
+        ['Heat', 3, 0],
         ['Wingspan', 0, 0],
       ])
       expect(Object.keys(night.suggestions[0]!).sort()).toEqual(
@@ -237,20 +238,44 @@ describe('what others see', () => {
     expect(await replies(await memberOf(group, 'Ellie M'))).toEqual([null])
   })
 
-  it('is everyone’s ranking for the organiser alone: not another member, not even an admin (NFR-5)', async () => {
-    const response = await get(sam, `/nights/${nightId}/responses`)
-    expect(response.status).toBe(200)
-    const responses = await response.json()
-    expect(responses).toEqual([
-      { playerId: group.admin.id, displayName: 'Group Admin', attendance: 'maybe', ranking: ranking(`${heat}*`) },
-      { playerId: sam.id, displayName: 'Sam K', attendance: 'yes', ranking: ranking(heat, brass) },
-      { playerId: dan.id, displayName: 'Dan W', attendance: 'yes', ranking: ranking(`${brass}*`, heat) },
-    ])
-    expect(nightResponsesSchema.parse(responses)).toEqual(responses)
-    for (const player of [dan, group.admin]) {
-      const refused = await get(player, `/nights/${nightId}/responses`)
-      expect([refused.status, await refused.json()]).toEqual([403, { error: 'forbidden' }])
+  it('is everyone’s ranking for the organiser and a group admin, and no other member (FR-RP-6, NFR-5)', async () => {
+    for (const player of [sam, group.admin]) {
+      const response = await get(player, `/nights/${nightId}/responses`)
+      expect(response.status).toBe(200)
+      const responses = await response.json()
+      expect(responses).toEqual([
+        { playerId: group.admin.id, displayName: 'Group Admin', attendance: 'maybe', ranking: ranking(`${heat}*`) },
+        { playerId: sam.id, displayName: 'Sam K', attendance: 'yes', ranking: ranking(heat, brass) },
+        { playerId: dan.id, displayName: 'Dan W', attendance: 'yes', ranking: ranking(`${brass}*`, heat) },
+      ])
+      expect(nightResponsesSchema.parse(responses)).toEqual(responses)
     }
+    const refused = await get(dan, `/nights/${nightId}/responses`)
+    expect([refused.status, await refused.json()]).toEqual([403, { error: 'forbidden' }])
+  })
+
+  it('is no one else’s ranking for an admin of another group, or someone who was an admin here', async () => {
+    const statusFor = async (player: Player) => (await get(player, `/nights/${nightId}/responses`)).status
+    const other = await createGroup(worker, 'Strangers')
+    expect(await statusFor(other.admin)).toBe(404)
+    await join(worker.fetch, other.admin, group.groupId, group.joinCode)
+    expect(await statusFor(other.admin)).toBe(403)
+
+    await send(worker.fetch, 'PATCH', `/groups/${group.groupId}`, group.admin, { makeAdmin: dan.id })
+    expect(await statusFor(dan)).toBe(200)
+    await send(worker.fetch, 'POST', `/groups/${group.groupId}/leave`, dan)
+    expect(await statusFor(dan)).toBe(404)
+    await join(worker.fetch, dan, group.groupId, group.joinCode)
+    expect(await statusFor(dan)).toBe(403)
+  })
+
+  it('counts who can teach from those who said Yes, as they change their minds', async () => {
+    const heatCounts = async () => counts(await see(dan))[1]
+    expect(await heatCounts()).toEqual(['Heat', 3, 0])
+    await respond(group.admin, 'yes', `${heat}*`)
+    expect(await heatCounts()).toEqual(['Heat', 3, 1])
+    await respond(group.admin, 'no', `${heat}*`)
+    expect(await heatCounts()).toEqual(['Heat', 2, 0])
   })
 
   it('is nothing at all for another group’s members, or an organiser who has left', async () => {
