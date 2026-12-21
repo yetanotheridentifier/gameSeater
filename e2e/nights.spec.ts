@@ -46,6 +46,10 @@ async function fakeWorker(page: Page): Promise<Request[]> {
       return route.fulfill(json(200, [{ id: GROUP_ID, name: 'Thursday Games', memberCount: 9, role: 'admin' }]))
     }
     if (pathname === `/groups/${GROUP_ID}/locations`) return route.fulfill(json(200, ['The Dice Box', 'The Cardboard Café']))
+    // Games from the group's earlier nights, so not any this page has added.
+    if (pathname === `/groups/${GROUP_ID}/games`) {
+      return route.fulfill(json(200, ['Café International', ...Array.from({ length: 9 }, (_, i) => `Cafe ${i + 1}`)]))
+    }
     const detail = (id: string) => {
       const open = nights.get(id)!.status === 'open'
       return { ...nights.get(id), suggestions: [...games.values()], canSuggest: open, canEdit: open, canDelete: true }
@@ -68,8 +72,9 @@ async function fakeWorker(page: Page): Promise<Request[]> {
     const night = nights.get(id)
     if (!night) return route.fulfill(json(404, { error: 'not-found' }))
     if (pathname.endsWith('/suggestions')) {
-      const game = request.postDataJSON() as { id: string }
-      games.set(game.id, { ...game, canEdit: true })
+      // A name that starts "Theirs" stands in for a game someone else suggested.
+      const game = request.postDataJSON() as { id: string; name: string }
+      games.set(game.id, { ...game, canEdit: !game.name.startsWith('Theirs') })
       return route.fulfill(json(201, detail(id)))
     }
     if (request.method() === 'PATCH') nights.set(id, { ...night, status: 'cancelled' })
@@ -158,6 +163,40 @@ test.describe('on a small phone', () => {
     await ask.getByRole('button', { name: 'Withdraw' }).click()
     await expect(page.getByText('Games · 8')).toBeVisible()
     await expect(first).toHaveCount(0)
+  })
+
+  test("a group admin picks an earlier game's name, and withdraws a game someone else suggested", async ({ page }) => {
+    await fakeWorker(page)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'New night' }).click()
+    await page.getByLabel('Location').fill("Jim's")
+    await page.getByRole('button', { name: 'Create' }).click()
+
+    await page.getByRole('button', { name: 'Suggest a game' }).click()
+    const name = page.getByLabel('Game', { exact: true })
+    await name.fill('cafe')
+    const offers = page.getByRole('list', { name: 'Previous games' })
+    await expect(offers.getByRole('button')).toHaveCount(10)
+    const first = offers.getByRole('button', { name: 'Café International' })
+    const { y, height } = await box(first)
+    expect(y + height, 'the first offer is above the keyboard').toBeLessThanOrEqual(viewport.height - KEYBOARD)
+    await expect(page.getByRole('button', { name: 'More best' }), 'the player counts stay in reach').toBeInViewport()
+    await first.click()
+    await expect(name).toHaveValue('Café International')
+    await expect(offers).toHaveCount(0)
+    await page.getByRole('button', { name: 'Add' }).click()
+    await expect(page.getByRole('button', { name: 'Edit Café International, 3–5 players' })).toBeVisible()
+
+    await page.getByRole('button', { name: 'Suggest', exact: true }).click()
+    await name.fill('Theirs')
+    await page.getByRole('button', { name: 'Add' }).click()
+    const withdraw = page.getByRole('button', { name: 'Withdraw Theirs' })
+    const target = await box(withdraw)
+    expect(Math.min(target.width, target.height), 'a full touch target').toBeGreaterThanOrEqual(48)
+    await withdraw.click()
+    await page.getByRole('dialog', { name: 'Withdraw Theirs?' }).getByRole('button', { name: 'Withdraw' }).click()
+    await expect(page.getByText('Games · 1')).toBeVisible()
+    await expect(page.getByText('Theirs')).toHaveCount(0)
   })
 
   test('each player count button has a 48 px hit area of its own', async ({ page }) => {

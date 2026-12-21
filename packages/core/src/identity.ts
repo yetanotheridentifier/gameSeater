@@ -54,6 +54,11 @@ export const freeTextSchema = (allowed: RegExp, message: string) =>
     // Again after tidying: composing can lengthen a few rare characters.
     .refine(text => text.length <= API_LIMITS.textFieldMax, `use up to ${API_LIMITS.textFieldMax} characters`)
 
+/** The query of a type-ahead endpoint: what has been typed so far. */
+export const typeAheadQuerySchema = z.strictObject({
+  q: z.string().max(API_LIMITS.textFieldMax).default('').transform(tidyText),
+})
+
 /** A display name: tidied, then 2 to 24 characters from the allowed set. */
 export const displayNameSchema = z
   .string()

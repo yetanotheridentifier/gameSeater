@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 import { ChevronLeft } from './icons.tsx'
+import { iconButton } from './ui.ts'
 
-/** An icon-only button in a header, with the 48 by 48 hit area; give it an accessible label. */
-export const headerButton =
-  'flex size-touch-min items-center justify-center text-accent focus-visible:outline-2 focus-visible:outline-focus'
+/** An icon-only button in a header; give it an accessible label. */
+export const headerButton = `${iconButton} text-accent`
 
 /** The header of a screen opened from a tab (docs/design/design-system.md, Layout): Back, title, one action. */
 export default function ScreenHeader({

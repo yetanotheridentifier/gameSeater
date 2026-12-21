@@ -7,14 +7,14 @@
  * or not the night exists.
  */
 import {
+  API_LIMITS,
   certainlyPastBefore,
   createNightBodySchema,
-  locationQuerySchema,
-  NIGHT_LIMITS,
   nightIdSchema,
   nightIsPast,
   nightListQuerySchema,
   purgeCutoff,
+  typeAheadQuerySchema,
   updateNightBodySchema,
   type NightDetail,
   type NightSummary,
@@ -109,7 +109,7 @@ export async function answerNight(c: Context<NightsEnv>, nightId: string, status
   return seen ? c.json(seen.night satisfies NightDetail, status) : notFound(c)
 }
 
-const invalidQuery = (c: Context) => c.json({ error: 'invalid-query' }, 400)
+export const invalidQuery = (c: Context) => c.json({ error: 'invalid-query' }, 400)
 
 /**
  * The caller's nights across their groups (S5): upcoming, soonest first, or past, latest first. When a
@@ -166,7 +166,7 @@ nights.post('/groups/:groupId/nights', requirePlayer, requireMember, async c => 
  * `substr` rather than LIKE, so `%` and `_` in a name mean themselves.
  */
 nights.get('/groups/:groupId/locations', requirePlayer, requireMember, async c => {
-  const query = locationQuerySchema.safeParse(c.req.query())
+  const query = typeAheadQuerySchema.safeParse(c.req.query())
   if (!query.success) return invalidQuery(c)
   const { q } = query.data
   const { results } = await c.env.DB.prepare(
@@ -174,7 +174,7 @@ nights.get('/groups/:groupId/locations', requirePlayer, requireMember, async c =
      WHERE group_id = ? AND lower(substr(location, 1, length(?))) = lower(?)
      GROUP BY lower(location) ORDER BY last_used DESC, location LIMIT ?`,
   )
-    .bind(c.var.groupId, q, q, NIGHT_LIMITS.locationSuggestions)
+    .bind(c.var.groupId, q, q, API_LIMITS.typeAheadOffers)
     .all<{ location: string }>()
   return c.json(results.map(row => row.location) satisfies string[])
 })

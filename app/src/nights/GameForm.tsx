@@ -10,8 +10,12 @@ import {
 import { useId, useState, type ReactNode } from 'react'
 import { ApiError } from '../api.ts'
 import { FormSheet } from '../dialogs.tsx'
-import { Info, Minus, Plus, Warning } from '../icons.tsx'
+import { Dice, Info, Minus, Plus, Warning } from '../icons.tsx'
+import type { StoredPlayer } from '../player.ts'
 import { textField, toast } from '../ui.ts'
+import type { NightsApi } from './Nights.tsx'
+import Offers from './Offers.tsx'
+import { useTypeAhead } from './useTypeAhead.ts'
 
 type Props = {
   title: string
@@ -20,6 +24,10 @@ type Props = {
   games: Suggestion[]
   /** The game being edited. */
   game?: Suggestion
+  /** The night's group, whose earlier games are offered as a name is typed. */
+  groupId: string
+  player: StoredPlayer
+  api: Pick<NightsApi, 'listGameNames'>
   onCancel: () => void
   /** "Rank it instead": leads to the game already there. */
   onShowGame: (gameId: string) => void
@@ -33,7 +41,19 @@ type Props = {
 const USUAL_PLAYERS = 4
 
 /** S8, Suggest and Edit game: the name, and Min, Best and Max players. */
-export default function GameForm({ title, action, games, game, onCancel, onShowGame, onSubmit, children }: Props) {
+export default function GameForm({
+  title,
+  action,
+  games,
+  game,
+  groupId,
+  player,
+  api,
+  onCancel,
+  onShowGame,
+  onSubmit,
+  children,
+}: Props) {
   const [id] = useState(() => game?.id ?? crypto.randomUUID())
   const [name, setName] = useState(game?.name ?? '')
   const [best, setBest] = useState(game?.preferredPlayers ?? USUAL_PLAYERS)
@@ -42,6 +62,7 @@ export default function GameForm({ title, action, games, game, onCancel, onShowG
   const [maxPlayers, setMax] = useState(game?.maxPlayers ?? null)
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
+  const pastNames = useTypeAhead(api.listGameNames, player, groupId)
   const nameId = useId()
 
   const parsedName = gameNameSchema.safeParse(name)
@@ -91,15 +112,33 @@ export default function GameForm({ title, action, games, game, onCancel, onShowG
             autoComplete="off"
             autoCapitalize="words"
             enterKeyHint="done"
-            onChange={event => setName(event.target.value)}
+            onChange={event => {
+              setName(event.target.value)
+              pastNames.type(event.target.value)
+            }}
             onKeyDown={event => {
-              // Puts the keyboard away to show the player counts, rather than adding the game unseen.
+              // Puts the keyboard and any offers away to show the player counts, rather than adding the
+              // game unseen.
               if (event.key !== 'Enter') return
               event.preventDefault()
               event.currentTarget.blur()
+              pastNames.close()
             }}
             className={`${textField} border-control-border`}
           />
+          {!existing && (
+            <Offers
+              label="Previous games"
+              icon={<Dice size={20} />}
+              offers={pastNames.offers}
+              // Four rows and part of a fifth, so that the player counts stay in view below.
+              className="max-h-55"
+              onPick={picked => {
+                setName(picked)
+                pastNames.close()
+              }}
+            />
+          )}
           {existing && (
             <div role="status" className="flex flex-col gap-3 rounded-md bg-surface px-4 py-3">
               <span className="flex items-start gap-2 text-callout">

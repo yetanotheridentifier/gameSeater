@@ -1,24 +1,28 @@
 /**
  * The suggestion endpoints (FR-GS-1 to 4): suggest a game for a night, and edit or withdraw one. Each
- * answers with the whole night, games included, as `GET /nights/:nightId` does (nights.ts). Mounted at
- * the root, so the paths here are the full paths the authorisation matrix names.
+ * answers with the whole night, games included, as `GET /nights/:nightId` does (nights.ts). Also the
+ * type-ahead for game names. Mounted at the root, so the paths here are the full paths the
+ * authorisation matrix names.
  *
  * A suggestion is guarded by its night's group: anyone who is not a current member gets 404. Of the
- * members, only the suggester may change it; the organiser and admins get 403 like anyone else.
+ * members, only the suggester may edit it, and only the suggester or a group admin may withdraw it;
+ * anyone else, the night's organiser included, gets 403.
  */
 import {
   API_LIMITS,
   createSuggestionBodySchema,
+  matchingGameNames,
   nameKey,
   suggestionIdSchema,
+  typeAheadQuerySchema,
   updateSuggestionBodySchema,
 } from '@gameseater/core'
 import { Hono, type Context } from 'hono'
 import { parseBody } from './body.ts'
-import { notFound, now } from './groups.ts'
+import { notFound, now, requireMember } from './groups.ts'
 import { requirePlayer } from './identity.ts'
 import { capReached, capReachedResponse } from './limits.ts'
-import { answerNight, requireNight, seenNight, type NightsEnv } from './nights.ts'
+import { answerNight, invalidQuery, requireNight, seenNight, type NightsEnv } from './nights.ts'
 
 export const suggestions = new Hono<NightsEnv>()
 
@@ -96,8 +100,28 @@ suggestions.post('/nights/:nightId/suggestions', requirePlayer, requireNight, as
 })
 
 /**
- * Edits or withdraws a game, for its suggester only (FR-GS-4), while the night takes games. Withdrawing
- * keeps the row (0005_suggestions.sql); withdrawing again changes nothing.
+ * Names of live games on the group's own nights that start with `q`, most recently suggested first, at
+ * most 10. One entry for each name key, spelled as it last was: SQLite takes a bare column from the row
+ * that gives MAX. SQLite cannot ignore accents, so `matchingGameNames` picks from the group's names,
+ * latest first, as many as `API_LIMITS.gameNamesSearched`.
+ */
+suggestions.get('/groups/:groupId/games', requirePlayer, requireMember, async c => {
+  const query = typeAheadQuerySchema.safeParse(c.req.query())
+  if (!query.success) return invalidQuery(c)
+  const { results } = await c.env.DB.prepare(
+    `SELECT s.name, MAX(s.created_at) AS last_suggested FROM nights n
+     JOIN suggestions s ON s.night_id = n.id AND s.withdrawn_at IS NULL
+     WHERE n.group_id = ? GROUP BY s.name_key ORDER BY last_suggested DESC, s.name LIMIT ?`,
+  )
+    .bind(c.var.groupId, API_LIMITS.gameNamesSearched)
+    .all<{ name: string }>()
+  return c.json(matchingGameNames(query.data.q, results.map(row => row.name)) satisfies string[])
+})
+
+/**
+ * Edits a game, for its suggester, or withdraws it, for its suggester or a group admin (FR-GS-4), while
+ * the night takes games. Withdrawing keeps the row (0005_suggestions.sql); withdrawing again changes
+ * nothing.
  */
 suggestions.patch('/suggestions/:suggestionId', requirePlayer, async c => {
   const id = suggestionIdSchema.safeParse(c.req.param('suggestionId'))
@@ -108,11 +132,16 @@ suggestions.patch('/suggestions/:suggestionId', requirePlayer, async c => {
   const seen = suggestion ? await seenNight(db, suggestion.night_id, player.id) : undefined
   if (!suggestion || !seen) return notFound(c)
   const withdrawn = suggestion.withdrawn_at !== null
-  if (suggestion.suggested_by !== player.id) return withdrawn ? notFound(c) : c.json({ error: 'forbidden' }, 403)
+  const refuse = () => (withdrawn ? notFound(c) : c.json({ error: 'forbidden' }, 403))
+  const own = suggestion.suggested_by === player.id
+  // Whoever can delete the whole night is an admin of its group.
+  const mayWithdraw = own || seen.night.canDelete
+  if (!mayWithdraw) return refuse()
 
   const body = await parseBody(c, updateSuggestionBodySchema)
   if (!body.ok) return body.response
   const change = body.data
+  if (!own && !('withdraw' in change)) return refuse()
   if (withdrawn) return 'withdraw' in change ? answerNight(c, suggestion.night_id) : notFound(c)
   if (!seen.night.canSuggest) return nightClosed(c)
 

@@ -11,6 +11,10 @@ export const destructiveButton = `flex h-touch-min w-full items-center justify-c
 /** A text-only action in the accent colour. */
 export const textButton = `flex min-h-touch-min items-center justify-center px-2 text-body text-accent disabled:opacity-50 ${focusRing}`
 
+/** An icon-only button, with the 48 by 48 hit area; the caller adds the colour and an accessible label. */
+export const iconButton =
+  'flex size-touch-min items-center justify-center focus-visible:outline-2 focus-visible:outline-focus'
+
 /** A full-width list row inside an inset group. */
 export const listRow = `flex min-h-row-height w-full items-center gap-3 px-4 py-2 text-left ${focusRing}`
 

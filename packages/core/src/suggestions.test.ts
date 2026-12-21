@@ -7,6 +7,7 @@ import {
   createSuggestionBodySchema,
   findSuggestion,
   gameNameSchema,
+  matchingGameNames,
   PLAYER_COUNT,
   playerRange,
   updateSuggestionBodySchema,
@@ -91,6 +92,33 @@ describe('findSuggestion', () => {
     expect(findSuggestion('!!!', games)).toBeUndefined()
     expect(findSuggestion('  ', games)).toBeUndefined()
     expect(findSuggestion('BRASS Birmingham', games, 'a')).toBeUndefined()
+  })
+})
+
+describe('matchingGameNames', () => {
+  const names = ['Café International', 'Brass: Birmingham', 'Cafe', 'Caf\u00e9', 'Pok\u00e9mon', '???', 'Кафе']
+
+  it.each([
+    ['accents, when none are typed', 'cafe', ['Café International', 'Cafe', 'Café']],
+    ['accents, when they are typed', 'CAFÉ', ['Café International', 'Cafe', 'Café']],
+    ['an accent typed as two characters', 'poke\u0301', ['Pokémon']],
+    ['case and punctuation', 'BRASS birm', ['Brass: Birmingham']],
+    ['spacing', 'cafeint', ['Café International']],
+    ['case in another alphabet', 'КАФ', ['Кафе']],
+  ])('ignores %s', (_label, typed, found) => {
+    expect(matchingGameNames(typed, names)).toEqual(found)
+  })
+
+  it('matches the start of a name only, and a name of punctuation only by its punctuation', () => {
+    expect(matchingGameNames('birmingham', names)).toEqual([])
+    expect(matchingGameNames('?', names)).toEqual(['???'])
+    expect(matchingGameNames('%', names)).toEqual([])
+  })
+
+  it('keeps the order it is given, and offers no more than the cap', () => {
+    const many = Array.from({ length: API_LIMITS.typeAheadOffers + 5 }, (_, i) => `Game ${i}`)
+    expect(matchingGameNames('game', many)).toEqual(many.slice(0, API_LIMITS.typeAheadOffers))
+    expect(matchingGameNames('', names)).toEqual(names)
   })
 })
 

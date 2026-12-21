@@ -66,6 +66,7 @@ function fakeApi() {
     cancelNight: vi.fn<NightsApi['cancelNight']>(async () => seen({ status: 'cancelled' })),
     deleteNight: vi.fn<NightsApi['deleteNight']>(async () => undefined),
     listLocations: vi.fn<NightsApi['listLocations']>(async () => ['The Dice Box', 'The Cardboard Café']),
+    listGameNames: vi.fn<NightsApi['listGameNames']>(async () => []),
     suggestGame: vi.fn<NightsApi['suggestGame']>(async () => seen()),
     editGame: vi.fn<NightsApi['editGame']>(async () => seen()),
     withdrawGame: vi.fn<NightsApi['withdrawGame']>(async () => seen()),
