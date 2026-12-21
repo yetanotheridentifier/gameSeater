@@ -6,7 +6,16 @@
  *
  * Test support only: the Worker does not import this module, so none of it is deployed.
  */
-import { createGroup, createNight, join, newPlayer, register, send, type GroupFixture } from './groupFixtures.ts'
+import {
+  createGroup,
+  createNight,
+  createSuggestion,
+  join,
+  newPlayer,
+  register,
+  send,
+  type GroupFixture,
+} from './groupFixtures.ts'
 import { PASSING_TOKEN, type TestWorker } from './testWorker.ts'
 
 /** The callers the spec names. Every row gives a status for each, so a new kind breaks every row. */
@@ -159,6 +168,24 @@ export const matrix: readonly MatrixRow[] = [
     access: 'members',
     expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 403, admin: 204, removedMember: 404 },
   },
+  {
+    // Any member suggests a game (FR-GS-1).
+    method: 'POST',
+    path: '/nights/:nightId/suggestions',
+    access: 'members',
+    expect: { ...everyone(201), anonymous: 401, nonMember: 404, removedMember: 404 },
+    request: () => ({ body: { id: crypto.randomUUID(), name: 'Wingspan', preferredPlayers: 4 } }),
+  },
+  {
+    // Only the suggester edits or withdraws (FR-GS-4). Someone else suggested the game in the path, so
+    // every member is refused, the night's organiser and admins too; suggestions.test.ts has the
+    // suggester succeed.
+    method: 'PATCH',
+    path: '/suggestions/:suggestionId',
+    access: 'members',
+    expect: { ...everyone(403), anonymous: 401, nonMember: 404, removedMember: 404 },
+    request: () => ({ body: { withdraw: true } }),
+  },
 ]
 
 const tomorrow = () => new Date(Date.now() + 24 * 3_600_000).toISOString()
@@ -169,8 +196,9 @@ function inviteBody(identity: CallerIdentity) {
 
 /**
  * What a caller sends: its identity headers, and the values it fills a row's path parameters and
- * body with. Every caller has a group: `groupId`, its current `joinCode` and an upcoming night of
- * it, `nightId`; and an unused `creationCode` of its own.
+ * body with. Every caller has a group: `groupId`, its current `joinCode`, an upcoming night of it,
+ * `nightId`, and a game its admin suggested for that night, `suggestionId`; and an unused
+ * `creationCode` of its own.
  */
 export type CallerIdentity = { headers: Record<string, string>; params: Record<string, string> }
 
@@ -182,8 +210,9 @@ export type CallerSetup = (context: CallerContext) => Promise<CallerIdentity>
 /**
  * A group made by its own admin, and the caller in their relation to it: `relate` registers the
  * caller and does whatever makes them that kind of caller. The caller fills `:playerId` with their
- * own ID, `:groupId` with the group's and `:nightId` with a night of the group. The group's admin made
- * the night, unless `relate` says the caller did.
+ * own ID, `:groupId` with the group's, `:nightId` with a night of the group and `:suggestionId` with a
+ * game on it that the group's admin suggested. That admin made the night too, unless `relate` says the
+ * caller did.
  */
 function inGroup(
   relate: (
@@ -194,13 +223,15 @@ function inGroup(
   return async context => {
     const group = await createGroup(context)
     const caller = await relate(context, group)
+    const nightId = caller.nightId ?? (await createNight(context.fetch, group.admin, group.groupId))
     return {
       headers: caller.headers,
       params: {
         playerId: caller.id,
         groupId: group.groupId,
         joinCode: group.joinCode,
-        nightId: caller.nightId ?? (await createNight(context.fetch, group.admin, group.groupId)),
+        nightId,
+        suggestionId: await createSuggestion(context.fetch, group.admin, nightId),
         creationCode: await context.issueCreationCode(),
       },
     }

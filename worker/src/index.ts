@@ -5,6 +5,7 @@ import { bodyCap, limitWritesByIp } from './limits.ts'
 import { groups } from './groups.ts'
 import { nights, purgeNights } from './nights.ts'
 import { players } from './players.ts'
+import { suggestions } from './suggestions.ts'
 
 export const app = new Hono<{ Bindings: Env }>()
 
@@ -19,6 +20,7 @@ app.get('/health', c => c.json({ ok: true }))
 app.route('/', players)
 app.route('/', groups)
 app.route('/', nights)
+app.route('/', suggestions)
 
 app.onError(handleError)
 

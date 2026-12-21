@@ -7,7 +7,9 @@ import type { StoredPlayer } from '../player.ts'
 import ScreenHeader, { headerButton } from '../ScreenHeader.tsx'
 import { shareLink } from '../shareLink.ts'
 import StateMessage from '../states/StateMessage.tsx'
-import { listRow, sheetAction, toast } from '../ui.ts'
+import { footerAction, listRow, sheetAction, toast } from '../ui.ts'
+import { useConfirm } from '../useConfirm.ts'
+import Games from './Games.tsx'
 import NightForm from './NightForm.tsx'
 import type { NightsApi } from './Nights.tsx'
 
@@ -15,13 +17,14 @@ type Props = {
   player: StoredPlayer
   /** From the list, or from a share link, so not known to be a real night, or even an ID. */
   nightId: string
-  api: Pick<NightsApi, 'getNight' | 'editNight' | 'cancelNight' | 'deleteNight' | 'listLocations'>
+  api: Omit<NightsApi, 'listGroups' | 'listNights' | 'createNight'>
   onBack: () => void
 }
 
 /**
- * S6, Night: when and where, the share link (FR-GN-6), and Edit night for whoever manages it
- * (FR-GN-4). A night the server does not give this player shows that the link does not work (S16).
+ * S6, Night: when and where, the share link (FR-GN-6), Edit night for whoever manages it (FR-GN-4), and
+ * the games suggested (FR-GS-1). A night the server does not give this player shows that the link does
+ * not work (S16).
  */
 export default function NightDetail({ player, nightId, api, onBack }: Props) {
   const { id, secret } = player
@@ -103,6 +106,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
             </button>
           </div>
         )}
+        <Games night={night} player={player} api={api} onChanged={setNight} />
       </div>
       {editing && (
         <EditNight
@@ -151,8 +155,6 @@ function EditNight({
     setAsking(what)
   }
 
-  const footerButton =
-    'flex min-h-touch-min w-full items-center justify-center gap-2 rounded-md bg-surface text-body text-warning focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
   const message = failed ? "Couldn't save. Try again." : null
 
   return (
@@ -166,12 +168,12 @@ function EditNight({
         onCancel={onClose}
         onSubmit={(_groupId, { startsAt, location }) => onSave({ startsAt, location })}
       >
-        <button type="button" className={footerButton} onClick={() => ask('cancel')}>
+        <button type="button" className={footerAction} onClick={() => ask('cancel')}>
           <Ban />
           Cancel night
         </button>
         {night.canDelete && (
-          <button type="button" className={footerButton} onClick={() => ask('delete')}>
+          <button type="button" className={footerAction} onClick={() => ask('delete')}>
             <Trash size={20} />
             Delete night
           </button>
@@ -204,27 +206,6 @@ function EditNight({
   )
 }
 
-/** Runs a confirmed action, holding the button while it runs and keeping the dialog if it fails. */
-function useConfirm() {
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
-  return {
-    busy,
-    failed,
-    reset: () => setFailed(false),
-    async confirm(action: () => Promise<void>) {
-      setBusy(true)
-      setFailed(false)
-      try {
-        await action()
-      } catch {
-        setFailed(true)
-        setBusy(false)
-      }
-    },
-  }
-}
-
 /** A cancelled night cannot be edited or restored, but a group admin can still delete it. */
 function CancelledNight({
   night,
@@ -255,7 +236,7 @@ function CancelledNight({
         <div className="px-4 pb-[calc(env(safe-area-inset-bottom)+--spacing(4))]">
           <button
             type="button"
-            className="flex min-h-touch-min w-full items-center justify-center gap-2 rounded-md bg-surface text-body text-warning focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            className={footerAction}
             onClick={() => {
               reset()
               setAsking(true)

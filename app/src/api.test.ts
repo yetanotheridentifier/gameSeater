@@ -167,7 +167,15 @@ describe('the night calls', () => {
     location: 'The Dice Box',
     status: 'open' as const,
   }
-  const detail = { ...night, canEdit: true, canDelete: false }
+  const game = { name: 'Heat', preferredPlayers: 5, minPlayers: null, maxPlayers: 6 }
+  const gameId = '00000000-0000-4000-8000-000000000301'
+  const detail = {
+    ...night,
+    suggestions: [{ id: gameId, ...game, canEdit: true }],
+    canSuggest: true,
+    canEdit: true,
+    canDelete: false,
+  }
 
   it.each([
     ['upcoming', '?from=now'],
@@ -192,6 +200,19 @@ describe('the night calls', () => {
       ['PATCH', `/nights/${night.id}`, JSON.stringify({ startsAt: night.startsAt, location: "Jim's" })],
       ['PATCH', `/nights/${night.id}`, JSON.stringify({ cancel: true })],
       ['DELETE', `/nights/${night.id}`, undefined],
+    ])
+    calls.forEach(expectSecretOnlyInItsHeader)
+  })
+
+  it('suggest, edit and withdraw a game, each answering with the night', async () => {
+    const { calls, api } = recorder(200, detail)
+    expect(await api.suggestGame(me, night.id, { id: gameId, ...game })).toEqual(detail)
+    expect(await api.editGame(me, gameId, game)).toEqual(detail)
+    expect(await api.withdrawGame(me, gameId)).toEqual(detail)
+    expect(calls.map(({ url, init }) => [init.method, url.slice(BASE.length), init.body])).toEqual([
+      ['POST', `/nights/${night.id}/suggestions`, JSON.stringify({ id: gameId, ...game })],
+      ['PATCH', `/suggestions/${gameId}`, JSON.stringify(game)],
+      ['PATCH', `/suggestions/${gameId}`, JSON.stringify({ withdraw: true })],
     ])
     calls.forEach(expectSecretOnlyInItsHeader)
   })

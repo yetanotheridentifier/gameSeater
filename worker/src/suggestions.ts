@@ -1,0 +1,136 @@
+/**
+ * The suggestion endpoints (FR-GS-1 to 4): suggest a game for a night, and edit or withdraw one. Each
+ * answers with the whole night, games included, as `GET /nights/:nightId` does (nights.ts). Mounted at
+ * the root, so the paths here are the full paths the authorisation matrix names.
+ *
+ * A suggestion is guarded by its night's group: anyone who is not a current member gets 404. Of the
+ * members, only the suggester may change it; the organiser and admins get 403 like anyone else.
+ */
+import {
+  API_LIMITS,
+  createSuggestionBodySchema,
+  nameKey,
+  suggestionIdSchema,
+  updateSuggestionBodySchema,
+} from '@gameseater/core'
+import { Hono, type Context } from 'hono'
+import { parseBody } from './body.ts'
+import { notFound, now } from './groups.ts'
+import { requirePlayer } from './identity.ts'
+import { capReached, capReachedResponse } from './limits.ts'
+import { answerNight, requireNight, seenNight, type NightsEnv } from './nights.ts'
+
+export const suggestions = new Hono<NightsEnv>()
+
+/** The night is locked, cancelled or past (`canSuggest`), so its games stay as they are. */
+const nightClosed = (c: Context) => c.json({ error: 'night-closed' }, 409)
+const duplicate = (c: Context) => c.json({ error: 'duplicate' }, 409)
+
+/** Whose a suggestion is and on which night, withdrawn or not. */
+const findRow = (db: D1Database, id: string) =>
+  db
+    .prepare('SELECT night_id, suggested_by, withdrawn_at FROM suggestions WHERE id = ?')
+    .bind(id)
+    .first<{ night_id: string; suggested_by: string; withdrawn_at: string | null }>()
+
+/** Whether a live game of the night, other than `exceptId`, already has this name key. */
+async function nameTaken(db: D1Database, nightId: string, key: string, exceptId: string): Promise<boolean> {
+  const row = await db
+    .prepare('SELECT 1 FROM suggestions WHERE night_id = ? AND name_key = ? AND withdrawn_at IS NULL AND id <> ?')
+    .bind(nightId, key, exceptId)
+    .first()
+  return row !== null
+}
+
+/**
+ * Suggests a game. The insert is one statement that carries every rule with it: the unique index holds
+ * names, and its WHERE holds the cap and the night's status, so requests arriving together cannot get
+ * past them. When it adds nothing, the checks after it say why. A retry by the same player answers 200
+ * with the night as it stands.
+ */
+suggestions.post('/nights/:nightId/suggestions', requirePlayer, requireNight, async c => {
+  const body = await parseBody(c, createSuggestionBodySchema)
+  if (!body.ok) return body.response
+  const night = c.var.night
+  if (!night.canSuggest) return nightClosed(c)
+  const { id, name, preferredPlayers, minPlayers, maxPlayers } = body.data
+  const db = c.env.DB
+  const key = nameKey(name)
+
+  const inserted = await db
+    .prepare(
+      `INSERT INTO suggestions
+         (id, night_id, name, name_key, preferred_players, min_players, max_players, suggested_by, created_at)
+       SELECT ?, n.id, ?, ?, ?, ?, ?, ?, ? FROM nights n
+       WHERE n.id = ? AND n.status = 'open'
+         AND (SELECT COUNT(*) FROM suggestions s WHERE s.night_id = n.id AND s.withdrawn_at IS NULL) < ?
+       ON CONFLICT DO NOTHING`,
+    )
+    .bind(
+      id,
+      name,
+      key,
+      preferredPlayers,
+      minPlayers,
+      maxPlayers,
+      c.var.player.id,
+      now(),
+      night.id,
+      API_LIMITS.suggestionsPerNight,
+    )
+    .run()
+  if (inserted.meta.changes === 1) return answerNight(c, night.id, 201)
+
+  const sameId = await findRow(db, id)
+  if (sameId) {
+    const own = sameId.night_id === night.id && sameId.suggested_by === c.var.player.id && sameId.withdrawn_at === null
+    return own ? answerNight(c, night.id) : c.json({ error: 'id-taken' }, 409)
+  }
+  if (await nameTaken(db, night.id, key, id)) return duplicate(c)
+  const live = db
+    .prepare('SELECT COUNT(*) AS count FROM suggestions WHERE night_id = ? AND withdrawn_at IS NULL')
+    .bind(night.id)
+  if (await capReached(live, API_LIMITS.suggestionsPerNight)) return capReachedResponse(c)
+  // Locked or cancelled since the request began.
+  return nightClosed(c)
+})
+
+/**
+ * Edits or withdraws a game, for its suggester only (FR-GS-4), while the night takes games. Withdrawing
+ * keeps the row (0005_suggestions.sql); withdrawing again changes nothing.
+ */
+suggestions.patch('/suggestions/:suggestionId', requirePlayer, async c => {
+  const id = suggestionIdSchema.safeParse(c.req.param('suggestionId'))
+  if (!id.success) return notFound(c)
+  const db = c.env.DB
+  const player = c.var.player
+  const suggestion = await findRow(db, id.data)
+  const seen = suggestion ? await seenNight(db, suggestion.night_id, player.id) : undefined
+  if (!suggestion || !seen) return notFound(c)
+  const withdrawn = suggestion.withdrawn_at !== null
+  if (suggestion.suggested_by !== player.id) return withdrawn ? notFound(c) : c.json({ error: 'forbidden' }, 403)
+
+  const body = await parseBody(c, updateSuggestionBodySchema)
+  if (!body.ok) return body.response
+  const change = body.data
+  if (withdrawn) return 'withdraw' in change ? answerNight(c, suggestion.night_id) : notFound(c)
+  if (!seen.night.canSuggest) return nightClosed(c)
+
+  const live = "id = ? AND withdrawn_at IS NULL AND EXISTS (SELECT 1 FROM nights n WHERE n.id = night_id AND n.status = 'open')"
+  if ('withdraw' in change) {
+    const done = await db.prepare(`UPDATE suggestions SET withdrawn_at = ? WHERE ${live}`).bind(now(), id.data).run()
+    return done.meta.changes === 1 ? answerNight(c, suggestion.night_id) : nightClosed(c)
+  }
+  const { name, preferredPlayers, minPlayers, maxPlayers } = change
+  const key = nameKey(name)
+  // OR IGNORE: a name another live game has leaves the row as it was, rather than failing.
+  const updated = await db
+    .prepare(
+      `UPDATE OR IGNORE suggestions
+       SET name = ?, name_key = ?, preferred_players = ?, min_players = ?, max_players = ? WHERE ${live}`,
+    )
+    .bind(name, key, preferredPlayers, minPlayers, maxPlayers, id.data)
+    .run()
+  if (updated.meta.changes === 1) return answerNight(c, suggestion.night_id)
+  return (await nameTaken(db, suggestion.night_id, key, id.data)) ? duplicate(c) : nightClosed(c)
+})

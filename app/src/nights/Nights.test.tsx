@@ -44,6 +44,8 @@ const sunday: NightSummary = {
 const past: NightSummary = { ...thursday, id: OTHER_NIGHT, startsAt: at(2020, 1, 2, 19) }
 const seen = (overrides: Partial<NightDetail> = {}): NightDetail => ({
   ...thursday,
+  suggestions: [],
+  canSuggest: true,
   canEdit: false,
   canDelete: false,
   ...overrides,
@@ -64,6 +66,9 @@ function fakeApi() {
     cancelNight: vi.fn<NightsApi['cancelNight']>(async () => seen({ status: 'cancelled' })),
     deleteNight: vi.fn<NightsApi['deleteNight']>(async () => undefined),
     listLocations: vi.fn<NightsApi['listLocations']>(async () => ['The Dice Box', 'The Cardboard Café']),
+    suggestGame: vi.fn<NightsApi['suggestGame']>(async () => seen()),
+    editGame: vi.fn<NightsApi['editGame']>(async () => seen()),
+    withdrawGame: vi.fn<NightsApi['withdrawGame']>(async () => seen()),
   }
 }
 

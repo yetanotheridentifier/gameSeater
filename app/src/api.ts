@@ -13,6 +13,8 @@ import {
   playerViewSchema,
   type CreateGroupBody,
   type CreateNightBody,
+  type CreateSuggestionBody,
+  type GameDetails,
   type InviteBody,
   type NightList,
   type PlayerView,
@@ -129,6 +131,7 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
   const playerPath = (credentials: Credentials) => `/players/${encodeURIComponent(credentials.id)}`
   const groupPath = (groupId: string) => `/groups/${encodeURIComponent(groupId)}`
   const nightPath = (nightId: string) => `/nights/${encodeURIComponent(nightId)}`
+  const suggestionPath = (suggestionId: string) => `/suggestions/${encodeURIComponent(suggestionId)}`
   const updateGroup = async (credentials: Credentials, groupId: string, change: UpdateGroupBody) =>
     parsed(await send('PATCH', groupPath(groupId), credentials, change), groupDetailSchema)
 
@@ -194,6 +197,17 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
     deleteNight: async (credentials: Credentials, nightId: string): Promise<void> => {
       await send('DELETE', nightPath(nightId), credentials, undefined)
     },
+    /**
+     * Suggests a game for the night (FR-GS-1). Like the two below, answers with the whole night. Fails
+     * with 409: `duplicate`, `cap-reached` or `night-closed`.
+     */
+    suggestGame: async (credentials: Credentials, nightId: string, game: CreateSuggestionBody) =>
+      parsed(await send('POST', `${nightPath(nightId)}/suggestions`, credentials, game), nightDetailSchema),
+    /** Suggester only (FR-GS-4), as is withdrawing. */
+    editGame: async (credentials: Credentials, suggestionId: string, game: GameDetails) =>
+      parsed(await send('PATCH', suggestionPath(suggestionId), credentials, game), nightDetailSchema),
+    withdrawGame: async (credentials: Credentials, suggestionId: string) =>
+      parsed(await send('PATCH', suggestionPath(suggestionId), credentials, { withdraw: true }), nightDetailSchema),
     /** The group's past locations that start with `typed` (FR-GN-2). */
     listLocations: async (credentials: Credentials, groupId: string, typed: string) =>
       parsed(

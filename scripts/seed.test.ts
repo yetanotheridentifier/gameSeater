@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { nameKey, playerRange } from '@gameseater/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const seedScript = new URL('./seed.mjs', import.meta.url).pathname
@@ -75,6 +76,7 @@ describe('seed runner', () => {
       { name: '0002_players.sql' },
       { name: '0003_groups.sql' },
       { name: '0004_nights.sql' },
+      { name: '0005_suggestions.sql' },
     ])
   })
 
@@ -170,6 +172,47 @@ describe('seed runner', () => {
     query(persist, "UPDATE nights SET starts_at_utc = '2026-01-01T19:00:00.000Z', status = 'cancelled'")
     expect(seed('--persist-to', persist).status).toBe(0)
     expectUpcoming()
+  })
+
+  it('loads six suggestions for the seed night, and seeding again restores them', () => {
+    const persist = join(dir, 'state')
+    expect(seed('--persist-to', persist).status).toBe(0)
+    const games = () =>
+      query(
+        persist,
+        `SELECT s.name, s.name_key, s.preferred_players AS preferredPlayers, s.min_players AS minPlayers,
+           s.max_players AS maxPlayers, m.role IS NOT NULL AS by_member
+         FROM suggestions s JOIN nights n ON n.id = s.night_id
+         LEFT JOIN memberships m ON m.group_id = n.group_id AND m.player_id = s.suggested_by AND m.removed_at IS NULL
+         WHERE n.id = '00000000-0000-4000-8000-000000000201' AND s.withdrawn_at IS NULL ORDER BY s.created_at, s.id`,
+      ) as { name: string; name_key: string; preferredPlayers: number; minPlayers: number | null; maxPlayers: number | null; by_member: number }[]
+    const expectSeeded = () => {
+      // The games and player ranges the night design shows (docs/design/screens/nights/NightDetail.png).
+      expect(games().map(game => [game.name, playerRange(game)])).toEqual([
+        ['Brass: Birmingham', { min: 3, max: 4 }],
+        ['Cascadia', { min: 2, max: 4 }],
+        ['Ark Nova', { min: 3, max: 4 }],
+        ['Heat', { min: 4, max: 6 }],
+        ['Wingspan', { min: 3, max: 5 }],
+        ['Codenames', { min: 4, max: 8 }],
+      ])
+      for (const game of games()) {
+        expect(game.name_key).toBe(nameKey(game.name))
+        expect(game.by_member).toBe(1)
+      }
+    }
+    expectSeeded()
+
+    // A developer withdrew one and suggested it again under another ID.
+    query(persist, "UPDATE suggestions SET withdrawn_at = '2026-12-02T00:00:00.000Z' WHERE name = 'Heat'")
+    query(
+      persist,
+      `INSERT INTO suggestions (id, night_id, name, name_key, preferred_players, suggested_by, created_at)
+       SELECT '00000000-0000-4000-8000-0000000003ff', night_id, 'HEAT', name_key, 2, suggested_by, created_at
+       FROM suggestions WHERE name = 'Heat'`,
+    )
+    expect(seed('--persist-to', persist).status).toBe(0)
+    expectSeeded()
   })
 
   it('fails when a seed file is bad', () => {

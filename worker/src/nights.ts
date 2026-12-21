@@ -27,7 +27,7 @@ import { requirePlayer } from './identity.ts'
 
 /** A night as one member sees it, and whether they manage it: its organiser, or an admin of its group. */
 type SeenNight = { night: NightDetail; manages: boolean }
-type NightsEnv = { Bindings: Env; Variables: MemberVariables & SeenNight }
+export type NightsEnv = { Bindings: Env; Variables: MemberVariables & SeenNight }
 
 export const nights = new Hono<NightsEnv>()
 
@@ -51,25 +51,60 @@ const summary = (row: SummaryRow): NightSummary => ({
   status: row.status,
 })
 
-/** The night as `playerId`, a current member of its group, sees it; undefined if they are not one. */
-async function seenNight(db: D1Database, nightId: string, playerId: string): Promise<SeenNight | undefined> {
+type SuggestionRow = {
+  id: string
+  name: string
+  preferred_players: number
+  min_players: number | null
+  max_players: number | null
+  suggested_by: string
+}
+
+/**
+ * The night as `playerId`, a current member of its group, sees it, with its games in the order they
+ * were suggested; undefined if they are not a member.
+ */
+export async function seenNight(db: D1Database, nightId: string, playerId: string): Promise<SeenNight | undefined> {
   const row = await db
     .prepare(
-      `SELECT ${SUMMARY_COLUMNS}, n.organiser_id, m.role FROM nights n
+      `SELECT ${SUMMARY_COLUMNS}, n.tz, n.organiser_id, m.role FROM nights n
        JOIN groups g ON g.id = n.group_id
        JOIN memberships m ON m.group_id = n.group_id AND m.player_id = ? AND m.removed_at IS NULL
        WHERE n.id = ?`,
     )
     .bind(playerId, nightId)
-    .first<SummaryRow & { organiser_id: string; role: Role }>()
+    .first<SummaryRow & { tz: string; organiser_id: string; role: Role }>()
   if (!row) return undefined
+  const { results: games } = await db
+    .prepare(
+      `SELECT id, name, preferred_players, min_players, max_players, suggested_by FROM suggestions
+       WHERE night_id = ? AND withdrawn_at IS NULL ORDER BY created_at, id`,
+    )
+    .bind(nightId)
+    .all<SuggestionRow>()
   const isAdmin = row.role === 'admin'
   const manages = isAdmin || row.organiser_id === playerId
-  return { night: { ...summary(row), canEdit: manages && row.status !== 'cancelled', canDelete: isAdmin }, manages }
+  const canSuggest =
+    row.status === 'open' && !nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, new Date())
+  const night: NightDetail = {
+    ...summary(row),
+    suggestions: games.map(game => ({
+      id: game.id,
+      name: game.name,
+      preferredPlayers: game.preferred_players,
+      minPlayers: game.min_players,
+      maxPlayers: game.max_players,
+      canEdit: canSuggest && game.suggested_by === playerId,
+    })),
+    canSuggest,
+    canEdit: manages && row.status !== 'cancelled',
+    canDelete: isAdmin,
+  }
+  return { night, manages }
 }
 
 /** Answers with the night as it now stands, or 404 if it has just gone. */
-async function answerNight(c: Context<NightsEnv>, nightId: string, status: 200 | 201 = 200) {
+export async function answerNight(c: Context<NightsEnv>, nightId: string, status: 200 | 201 = 200) {
   const seen = await seenNight(c.env.DB, nightId, c.var.player.id)
   return seen ? c.json(seen.night satisfies NightDetail, status) : notFound(c)
 }
@@ -145,7 +180,7 @@ nights.get('/groups/:groupId/locations', requirePlayer, requireMember, async c =
 })
 
 /** Lets the request through only for a current member of the night's group; anyone else gets 404. */
-const requireNight: MiddlewareHandler<NightsEnv> = async (c, next) => {
+export const requireNight: MiddlewareHandler<NightsEnv> = async (c, next) => {
   const nightId = nightIdSchema.safeParse(c.req.param('nightId'))
   const seen = nightId.success ? await seenNight(c.env.DB, nightId.data, c.var.player.id) : undefined
   if (!seen) return notFound(c)

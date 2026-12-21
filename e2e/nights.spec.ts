@@ -1,4 +1,4 @@
-import type { Page, Request } from '@playwright/test'
+import type { Locator, Page, Request } from '@playwright/test'
 import { APP_URL } from '../playwright.config.ts'
 import { expect, test } from './fixtures.ts'
 
@@ -35,6 +35,7 @@ const NIGHT_ID = '00000000-0000-4000-8000-000000000201'
 async function fakeWorker(page: Page): Promise<Request[]> {
   const requests: Request[] = []
   const nights = new Map<string, Record<string, unknown>>()
+  const games = new Map<string, Record<string, unknown>>()
   await page.addInitScript(stored => localStorage.setItem('gameseater.player', stored), JSON.stringify(player))
   await page.route('https://*.workers.dev/**', async route => {
     const request = route.request()
@@ -45,19 +46,34 @@ async function fakeWorker(page: Page): Promise<Request[]> {
       return route.fulfill(json(200, [{ id: GROUP_ID, name: 'Thursday Games', memberCount: 9, role: 'admin' }]))
     }
     if (pathname === `/groups/${GROUP_ID}/locations`) return route.fulfill(json(200, ['The Dice Box', 'The Cardboard Café']))
+    const detail = (id: string) => {
+      const open = nights.get(id)!.status === 'open'
+      return { ...nights.get(id), suggestions: [...games.values()], canSuggest: open, canEdit: open, canDelete: true }
+    }
     if (pathname === `/groups/${GROUP_ID}/nights`) {
       const { id, startsAt, location } = request.postDataJSON() as Record<string, string>
-      const night = { id, startsAt, location, groupId: GROUP_ID, groupName: 'Thursday Games', status: 'open' }
-      nights.set(id!, night)
-      return route.fulfill(json(201, { ...night, canEdit: true, canDelete: true }))
+      nights.set(id!, { id, startsAt, location, groupId: GROUP_ID, groupName: 'Thursday Games', status: 'open' })
+      return route.fulfill(json(201, detail(id!)))
     }
     if (pathname === '/nights') return route.fulfill(json(200, [...nights.values()]))
-    const id = pathname.replace('/nights/', '')
+    // One night's games are enough here, so they are kept apart from it.
+    if (pathname.startsWith('/suggestions/')) {
+      const id = pathname.replace('/suggestions/', '')
+      const change = request.postDataJSON() as Record<string, unknown>
+      if (change.withdraw) games.delete(id)
+      else games.set(id, { ...games.get(id), ...change })
+      return route.fulfill(json(200, detail([...nights.keys()][0]!)))
+    }
+    const id = pathname.split('/')[2]!
     const night = nights.get(id)
     if (!night) return route.fulfill(json(404, { error: 'not-found' }))
+    if (pathname.endsWith('/suggestions')) {
+      const game = request.postDataJSON() as { id: string }
+      games.set(game.id, { ...game, canEdit: true })
+      return route.fulfill(json(201, detail(id)))
+    }
     if (request.method() === 'PATCH') nights.set(id, { ...night, status: 'cancelled' })
-    const cancelled = nights.get(id)!.status === 'cancelled'
-    return route.fulfill(json(200, { ...nights.get(id), canEdit: !cancelled, canDelete: true }))
+    return route.fulfill(json(200, detail(id)))
   })
   return requests
 }
@@ -85,6 +101,84 @@ test('a member plans a night with a suggested location, then cancels it', async 
   await expect(page.getByRole('heading', { name: 'This night is cancelled' })).toBeVisible()
   await page.getByRole('button', { name: 'Back' }).click()
   await expect(page.getByRole('button', { name: /Thursday Games.*Cancelled/ })).toBeVisible()
+})
+
+test.describe('on a small phone', () => {
+  // The smallest phone the design system asks for, and about what its keyboard covers.
+  const viewport = { width: 375, height: 667 }
+  const KEYBOARD = 260
+  test.use({ viewport })
+
+  const box = async (locator: Locator) => (await locator.boundingBox())!
+
+  test('a member suggests a game, is led to it when it is typed again, edits it and withdraws it', async ({ page }) => {
+    await fakeWorker(page)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'New night' }).click()
+    await page.getByLabel('Location').fill("Jim's")
+    await page.getByRole('button', { name: 'Create' }).click()
+
+    await page.getByRole('button', { name: 'Suggest a game' }).click()
+    await page.getByLabel('Game', { exact: true }).fill('Brass: Birmingham')
+    await page.getByRole('button', { name: 'More best' }).click()
+    // Enter puts the keyboard away; it does not add the game.
+    await page.getByLabel('Game', { exact: true }).press('Enter')
+    const add = page.getByRole('button', { name: 'Add' })
+    await expect(add).toBeVisible()
+    await add.click()
+    await expect(page.getByText('Games · 1')).toBeVisible()
+    await expect(page.getByText('4–6 players')).toBeVisible()
+
+    // Enough games that the list scrolls and the first is out of sight.
+    for (let i = 1; i <= 8; i++) {
+      await page.getByRole('button', { name: 'Suggest', exact: true }).click()
+      await page.getByLabel('Game', { exact: true }).fill(`Filler ${i}`)
+      await add.click()
+    }
+    const list = page.getByRole('list', { name: 'Games' })
+    await list.evaluate(element => element.scrollTo(0, element.scrollHeight))
+    const first = page.getByRole('listitem').filter({ hasText: 'Brass: Birmingham' })
+    await expect(first).not.toBeInViewport()
+
+    await page.getByRole('button', { name: 'Suggest', exact: true }).click()
+    await page.getByLabel('Game', { exact: true }).fill('brass birmingham')
+    await expect(add).toBeDisabled()
+    const rank = page.getByRole('button', { name: 'Rank it instead' })
+    const { y, height } = await box(rank)
+    expect(y + height, 'the prompt is above the keyboard').toBeLessThanOrEqual(viewport.height - KEYBOARD)
+    await rank.click()
+    await expect(first).toBeInViewport({ ratio: 1 })
+    await expect(first).toBeFocused()
+
+    await page.getByRole('button', { name: /^Edit Brass: Birmingham/ }).click()
+    const withdraw = page.getByRole('button', { name: 'Withdraw suggestion' })
+    await expect(withdraw).toBeInViewport({ ratio: 1 })
+    await withdraw.click()
+    const ask = page.getByRole('dialog', { name: 'Withdraw Brass: Birmingham?' })
+    await ask.getByRole('button', { name: 'Withdraw' }).click()
+    await expect(page.getByText('Games · 8')).toBeVisible()
+    await expect(first).toHaveCount(0)
+  })
+
+  test('each player count button has a 48 px hit area of its own', async ({ page }) => {
+    await fakeWorker(page)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'New night' }).click()
+    await page.getByLabel('Location').fill("Jim's")
+    await page.getByRole('button', { name: 'Create' }).click()
+    await page.getByRole('button', { name: 'Suggest a game' }).click()
+    for (const name of ['Fewer min', 'More min', 'Fewer best', 'More best', 'Fewer max', 'More max']) {
+      const { x, y, width, height } = await box(page.getByRole('button', { name }))
+      const [middleX, middleY] = [x + width / 2, y + height / 2]
+      for (const [dx, dy] of [[-23.5, 0], [23.5, 0], [0, -23.5], [0, 23.5]] as const) {
+        const hit = await page.evaluate(
+          ([atX, atY]) => document.elementFromPoint(atX, atY)?.closest('button')?.getAttribute('aria-label'),
+          [middleX + dx, middleY + dy] as const,
+        )
+        expect(hit, `${name} at ${dx}, ${dy}`).toBe(name)
+      }
+    }
+  })
 })
 
 test('a share link that is not for this player says so, and shows no ID', async ({ page }) => {

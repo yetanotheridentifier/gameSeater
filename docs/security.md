@@ -159,7 +159,8 @@ current join code and an unused creation code of its own:
 - **non-member**: a registered player in no group.
 - **member**: registered, then joined with the code.
 - **organiser**: a plain member who made the night that fills `:nightId`. For every other caller, the
-  group's creator made it.
+  group's creator made it. The game that fills `:suggestionId` is always the creator's, never the
+  caller's.
 - **admin**: a member the group's creator made admin; the creator stays admin too.
 - **removed member**: joined, then removed by the admin. The code has not been rotated since, so the
   old link still works for them (removal is not a ban).
@@ -182,9 +183,13 @@ current join code and an unused creation code of its own:
 | `GET /nights/:nightId` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `PATCH /nights/:nightId` (edit) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `DELETE /nights/:nightId` | members | 401 | 404 | 403 | 403 | 204 | 404 |
+| `POST /nights/:nightId/suggestions` | members | 401 | 404 | 201 | 201 | 201 | 404 |
+| `PATCH /suggestions/:suggestionId` (someone else's game) | members | 401 | 404 | 403 | 403 | 403 | 404 |
 
 A member who is not an admin gets 403 from `PATCH /groups/:groupId`, and from changing a night they
-do not manage: they can already see the group and the night, so 403 reveals nothing. `GET /nights`
+do not manage: they can already see the group and the night, so 403 reveals nothing. Likewise only the
+player who suggested a game can edit or withdraw it (FR-GS-4): the night's organiser and the group's
+admins get 403 as any other member does. `GET /nights`
 names no group, so it has no 404: it lists only the nights of groups the caller is in now, which is an
 empty list for a non-member.
 
@@ -194,7 +199,9 @@ Turnstile token 403. `worker/src/groups.test.ts` does the same for groups: a reu
 code never issued, a wrong join code, a code from another group, a rotated code, and a removed
 member's old code after rotation are all refused; the 11th code check a minute from one IP gets 429.
 `worker/src/nights.test.ts` checks that one group's nights and locations never reach another group's
-members, in the lists, by ID or as suggestions.
+members, in the lists, by ID or as suggestions. `worker/src/suggestions.test.ts` covers the suggester,
+who can change their game, and a suggester who has left the group, another group's game and an unknown
+one, which all get 404.
 
 ## Nights and retention
 
@@ -202,7 +209,12 @@ A night's share link carries only its ID, which grants nothing: membership is ch
 The app takes the ID out of the address bar as soon as it has read it.
 
 A location is free text that every member of the group can read, so the form says "Don't enter a home
-address." It is capped at 200 characters and limited to letters, numbers, punctuation and spaces.
+address." It is capped at 200 characters and limited to letters, numbers, punctuation and spaces. A
+game's name has the same cap and also allows currency signs and `+ = ° ™ ® ©`: no angle brackets,
+control characters or emoji.
+
+A withdrawn game's row is kept until its night goes (`architecture.md`, Game suggestions). The API never
+returns it, and answers 404 for it to everyone but its suggester.
 
 Nights, and every row that refers to them, are deleted 3 months after they start, whether or not they
 were cancelled, by a daily scheduled run (`operations.md`, Purging old nights). A group admin can
@@ -290,7 +302,7 @@ everyone.
 | Writes per client IP | 60 a minute per `CF-Connecting-IP` (set by Cloudflare, not by the client), every POST, PUT, PATCH and DELETE, before the body is read; reads are not counted. Over it: 429 `rate-limited`, `Retry-After: 60` | `worker/src/limits.test.ts`, and `worker/src/index.test.ts` in each environment's configuration |
 | Invite code checks | 10 a minute per client IP (`JOIN_LIMIT`) across `POST /groups/invite` and `POST /groups/join`, before the code is looked up. Over it: 429 as above | `worker/src/groups.test.ts` (the 11th check refused) |
 | Writes per player | 20 a minute per authenticated player, counted in `requirePlayer` after the secret is checked, so a stranger who knows a player's ID cannot use up that player's limit. Over it: 429 as above | `worker/src/limits.test.ts` |
-| Suggestions per night | 30 (`API_LIMITS.suggestionsPerNight`), with `capReached` in `worker/src/limits.ts`; over it: 409 `cap-reached`. The check and the insert are two statements, so two requests racing for the last place can both get in: the cap bounds abuse, not an exact total | `worker/src/limits.test.ts` (the helper: 30 allowed, the 31st refused); the endpoint arrives with suggestions |
+| Suggestions per night | 30 (`API_LIMITS.suggestionsPerNight`), counted inside the insert statement of `POST /nights/:nightId/suggestions`, so requests racing for the last place cannot pass it; over it: 409 `cap-reached`, through `capReached` in `worker/src/limits.ts`. Withdrawn games do not count | `worker/src/suggestions.test.ts` (the 31st refused, and eight at once for the 30th place), `worker/src/limits.test.ts` (the helper) |
 | Text fields | 200 characters (`API_LIMITS.textFieldMax`) unless a field has a tighter cap of its own (display names: 24). Free-text fields take their cap from it in their `packages/core` schema | `packages/core/src/limits.test.ts`, and each schema's tests |
 | D1's daily limit | When D1 refuses a query because the free plan's rows read or written for the day are used up, the Worker answers 503 `daily-limit` with `Retry-After` until midnight UTC, and the app shows "gameSeater is resting" with the reset time in the viewer's zone | `worker/src/errors.test.ts` (D1's documented messages), `app/src/App.test.tsx`, `e2e/onboarding.spec.ts` |
 
