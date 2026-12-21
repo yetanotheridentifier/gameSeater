@@ -55,19 +55,12 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
   }
 
   const { date, time } = nightTime(night.startsAt)
+  const deleteNight = async () => {
+    await api.deleteNight({ id, secret }, night.id)
+    onBack()
+  }
   if (night.status === 'cancelled') {
-    return (
-      <div className="flex h-full flex-col">
-        <ScreenHeader title={night.groupName} onBack={onBack} />
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-          <span className="text-warning">
-            <Ban size={48} />
-          </span>
-          <h2 className="text-title font-bold">This night is cancelled</h2>
-          <p className="text-callout text-ink-muted">{`${date} · ${time} · ${night.location}`}</p>
-        </div>
-      </div>
-    )
+    return <CancelledNight night={night} date={date} time={time} onBack={onBack} onDeleteNight={deleteNight} />
   }
 
   return (
@@ -125,10 +118,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
             setNight(await api.cancelNight({ id, secret }, night.id))
             setEditing(false)
           }}
-          onDeleteNight={async () => {
-            await api.deleteNight({ id, secret }, night.id)
-            onBack()
-          }}
+          onDeleteNight={deleteNight}
         />
       )}
     </div>
@@ -154,23 +144,11 @@ function EditNight({
   onDeleteNight: () => Promise<void>
 }) {
   const [asking, setAsking] = useState<'cancel' | 'delete' | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const { busy, failed, reset, confirm } = useConfirm()
 
   function ask(what: 'cancel' | 'delete') {
-    setFailed(false)
+    reset()
     setAsking(what)
-  }
-
-  async function confirm(action: () => Promise<void>) {
-    setBusy(true)
-    setFailed(false)
-    try {
-      await action()
-    } catch {
-      setFailed(true)
-      setBusy(false)
-    }
   }
 
   const footerButton =
@@ -214,20 +192,120 @@ function EditNight({
         </ActionSheet>
       )}
       {asking === 'delete' && (
-        <ActionSheet
-          title="Delete this night?"
-          text={`Removes it for everyone in ${night.groupName}. This can't be undone.`}
-          message={message}
-          cancel="Keep night"
+        <DeleteNight
+          groupName={night.groupName}
+          failed={failed}
+          busy={busy}
+          onConfirm={() => confirm(onDeleteNight)}
           onCancel={() => setAsking(null)}
-        >
-          <button type="button" className={sheetAction('warning')} disabled={busy} onClick={() => confirm(onDeleteNight)}>
+        />
+      )}
+    </>
+  )
+}
+
+/** Runs a confirmed action, holding the button while it runs and keeping the dialog if it fails. */
+function useConfirm() {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  return {
+    busy,
+    failed,
+    reset: () => setFailed(false),
+    async confirm(action: () => Promise<void>) {
+      setBusy(true)
+      setFailed(false)
+      try {
+        await action()
+      } catch {
+        setFailed(true)
+        setBusy(false)
+      }
+    },
+  }
+}
+
+/** A cancelled night cannot be edited or restored, but a group admin can still delete it. */
+function CancelledNight({
+  night,
+  date,
+  time,
+  onBack,
+  onDeleteNight,
+}: {
+  night: Night
+  date: string
+  time: string
+  onBack: () => void
+  onDeleteNight: () => Promise<void>
+}) {
+  const [asking, setAsking] = useState(false)
+  const { busy, failed, reset, confirm } = useConfirm()
+  return (
+    <div className="flex h-full flex-col">
+      <ScreenHeader title={night.groupName} onBack={onBack} />
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+        <span className="text-warning">
+          <Ban size={48} />
+        </span>
+        <h2 className="text-title font-bold">This night is cancelled</h2>
+        <p className="text-callout text-ink-muted">{`${date} · ${time} · ${night.location}`}</p>
+      </div>
+      {night.canDelete && (
+        <div className="px-4 pb-[calc(env(safe-area-inset-bottom)+--spacing(4))]">
+          <button
+            type="button"
+            className="flex min-h-touch-min w-full items-center justify-center gap-2 rounded-md bg-surface text-body text-warning focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            onClick={() => {
+              reset()
+              setAsking(true)
+            }}
+          >
             <Trash size={20} />
             Delete night
           </button>
-        </ActionSheet>
+        </div>
       )}
-    </>
+      {asking && (
+        <DeleteNight
+          groupName={night.groupName}
+          failed={failed}
+          busy={busy}
+          onConfirm={() => confirm(onDeleteNight)}
+          onCancel={() => setAsking(false)}
+        />
+      )}
+    </div>
+  )
+}
+
+/** The confirmation for Delete night, from Edit night and from a cancelled night, which cannot be edited. */
+function DeleteNight({
+  groupName,
+  failed,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  groupName: string
+  failed: boolean
+  busy: boolean
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  return (
+    <ActionSheet
+      title="Delete this night?"
+      text={`Removes it for everyone in ${groupName}. This can't be undone.`}
+      message={failed ? "Couldn't save. Try again." : null}
+      cancel="Keep night"
+      onCancel={onCancel}
+    >
+      <button type="button" className={sheetAction('warning')} disabled={busy} onClick={onConfirm}>
+        <Trash size={20} />
+        Delete night
+      </button>
+    </ActionSheet>
   )
 }
 

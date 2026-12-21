@@ -115,7 +115,7 @@ export function FormSheet({
           if (canSubmit) onSubmit()
         }}
         onKeyDown={event => event.key === 'Escape' && onCancel()}
-        className="fixed inset-x-0 top-16 bottom-0 flex flex-col rounded-t-lg bg-bg"
+        className="fixed inset-x-0 top-[max(--spacing(16),calc(env(safe-area-inset-top)+--spacing(3)))] bottom-0 flex flex-col rounded-t-lg bg-bg"
       >
         <div className="grid h-14 shrink-0 grid-cols-[96px_minmax(0,1fr)_96px] items-center rounded-t-lg border-b border-separator bg-surface-raised px-2">
           <button type="button" className={`${textButton} justify-start`} onClick={onCancel}>

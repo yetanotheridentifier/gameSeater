@@ -295,6 +295,52 @@ describe('Night (S6)', () => {
     expect(api.deleteNight).toHaveBeenCalledWith(credentials, NIGHT)
   })
 
+  describe('a cancelled night', () => {
+    const cancelled = (overrides: Partial<NightDetail> = {}) =>
+      seen({ status: 'cancelled', canEdit: false, ...overrides })
+
+    it('lets a group admin delete it after asking, and returns to the list', async () => {
+      const api = fakeApi()
+      api.getNight.mockResolvedValue(cancelled({ canDelete: true }))
+      render(<Nights player={me} api={api} openNightId={NIGHT} />)
+      await screen.findByRole('heading', { name: 'This night is cancelled' })
+      expect(screen.queryByRole('button', { name: 'Edit night' })).toBeNull()
+      fireEvent.click(button('Delete night'))
+      let confirm = screen.getByRole('dialog', { name: 'Delete this night?' })
+      expect(within(confirm).getByText("Removes it for everyone in Thursday Games. This can't be undone.")).toBeTruthy()
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Keep night' }))
+      expect(api.deleteNight).not.toHaveBeenCalled()
+
+      fireEvent.click(button('Delete night'))
+      confirm = screen.getByRole('dialog', { name: 'Delete this night?' })
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Delete night' }))
+      expect(await screen.findByRole('heading', { level: 1, name: 'Nights' })).toBeTruthy()
+      expect(api.deleteNight).toHaveBeenCalledWith(credentials, NIGHT)
+    })
+
+    it('says so and stays when the delete fails', async () => {
+      const api = fakeApi()
+      api.getNight.mockResolvedValue(cancelled({ canDelete: true }))
+      api.deleteNight.mockRejectedValue(new TypeError('offline'))
+      render(<Nights player={me} api={api} openNightId={NIGHT} />)
+      await screen.findByRole('heading', { name: 'This night is cancelled' })
+      fireEvent.click(button('Delete night'))
+      const confirm = screen.getByRole('dialog', { name: 'Delete this night?' })
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Delete night' }))
+      expect(await within(confirm).findByText("Couldn't save. Try again.")).toBeTruthy()
+      expect(screen.getByRole('heading', { name: 'This night is cancelled' })).toBeTruthy()
+    })
+
+    it('offers a member, or an organiser who is not an admin, nothing to do', async () => {
+      const api = fakeApi()
+      api.getNight.mockResolvedValue(cancelled({ canDelete: false }))
+      render(<Nights player={me} api={api} openNightId={NIGHT} />)
+      await screen.findByRole('heading', { name: 'This night is cancelled' })
+      expect(screen.queryByRole('button', { name: 'Delete night' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Edit night' })).toBeNull()
+    })
+  })
+
   it('shows that a link does not work when the server gives no such night, naming nothing', async () => {
     const api = fakeApi()
     api.getNight.mockRejectedValue(new ApiError(404, 'not-found'))

@@ -76,7 +76,7 @@ export default function Welcome({ api, turnstile = defaultTurnstile, group, onRe
   }
 
   return (
-    <main className="flex h-dvh flex-col px-6 pt-[calc(env(safe-area-inset-top)+--spacing(3))] pb-[calc(env(safe-area-inset-bottom)+--spacing(2))]">
+    <main className="flex h-app flex-col px-6 pt-[calc(env(safe-area-inset-top)+--spacing(3))] pb-[calc(env(safe-area-inset-bottom)+--spacing(2))]">
       <div className="flex flex-1 flex-col items-center justify-center gap-4">
         <Mark />
         <h1 className="text-center text-large-title">{group ? `Join ${group.name}` : 'gameSeater'}</h1>

@@ -93,7 +93,7 @@ export default function App({ api: givenApi = defaultApi, turnstile = defaultTur
     )
   }, [playerId, playerSecret, invite, preview, api])
 
-  if (resting && (!player || invite !== null)) return <main className="h-dvh">{rest}</main>
+  if (resting && (!player || invite !== null)) return <main className="h-app">{rest}</main>
 
   if (invite !== null) {
     if (invite === 'invalid' || preview === 'unavailable') return <LinkNotAvailable onOk={() => finishInvite()} />
@@ -123,7 +123,7 @@ export default function App({ api: givenApi = defaultApi, turnstile = defaultTur
         )
       }
     }
-    return <main className="h-dvh bg-bg" aria-busy="true" />
+    return <main className="h-app bg-bg" aria-busy="true" />
   }
 
   if (!player) {
@@ -140,7 +140,7 @@ export default function App({ api: givenApi = defaultApi, turnstile = defaultTur
   }
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="flex h-app flex-col">
       <main className="min-h-0 flex-1">
         {resting ? (
           rest
