@@ -16,7 +16,7 @@ export default function ScreenHeader({
   action?: ReactNode
 }) {
   return (
-    <header className="border-b border-separator bg-surface pt-[env(safe-area-inset-top)]">
+    <header className="border-b border-separator bg-surface pt-ios-fade">
       <div className="grid h-header-height grid-cols-[88px_minmax(0,1fr)_88px] items-center px-1">
         <button type="button" aria-label="Back" onClick={onBack} className={headerButton}>
           <ChevronLeft />

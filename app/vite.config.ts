@@ -43,6 +43,6 @@ export default defineConfig({
     environment: 'jsdom',
     // Vitest empties CSS imports, `?raw` ones included, unless listed here. tokens.test.ts reads the
     // token stylesheet as text.
-    css: { include: [/tokens\.css/] },
+    css: { include: [/tokens\.css/, /index\.css/] },
   },
 })
