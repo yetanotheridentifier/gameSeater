@@ -14,6 +14,9 @@ export const textButton = `flex min-h-touch-min items-center justify-center px-2
 /** A full-width list row inside an inset group. */
 export const listRow = `flex min-h-row-height w-full items-center gap-3 px-4 py-2 text-left ${focusRing}`
 
+/** A one-line text field; the caller adds the border colour. */
+export const textField = `h-13 rounded-md border bg-surface px-4 text-body text-ink ${focusRing}`
+
 /** The dimmed backdrop behind a sheet or dialog. */
 export const scrim = 'fixed inset-0 bg-black/40'
 

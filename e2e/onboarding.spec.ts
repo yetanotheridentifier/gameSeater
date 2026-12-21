@@ -18,6 +18,8 @@ const cors = {
   Vary: 'Origin',
 }
 
+const emptyList = { status: 200, headers: { ...cors, 'Content-Type': 'application/json' }, body: '[]' }
+
 /** Answers the API as the Worker would, and records each request the page made. */
 async function fakeWorker(page: Page): Promise<Request[]> {
   const requests: Request[] = []
@@ -25,6 +27,8 @@ async function fakeWorker(page: Page): Promise<Request[]> {
     const request = route.request()
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
     requests.push(request)
+    // The Nights tab, where a new player lands, loads their groups and nights: none yet.
+    if (request.method() === 'GET') return route.fulfill(emptyList)
     const id = request.headers()['x-player-id']
     const body = request.postDataJSON() as { displayName?: string; delete?: true }
     if (body.delete) return route.fulfill({ status: 204, headers: cors })
@@ -61,8 +65,9 @@ test('a new player names themself, renames, and deletes themself', async ({ page
   await page.getByRole('alertdialog', { name: 'Delete me?' }).getByRole('button', { name: 'Delete me' }).click()
   await expect(page.getByLabel('Your name in the group')).toBeVisible()
 
-  // Register, rename, delete: each to the production Worker, each carrying the same identity.
-  expect(requests.map(r => `${r.method()} ${r.url().replace(/[0-9a-f-]{36}/, ':id')}`)).toEqual([
+  // Register, rename, delete: each to the production Worker, and every request carries the same identity.
+  const writes = requests.filter(r => r.method() !== 'GET')
+  expect(writes.map(r => `${r.method()} ${r.url().replace(/[0-9a-f-]{36}/, ':id')}`)).toEqual([
     `POST ${PRODUCTION_API}/players`,
     `PATCH ${PRODUCTION_API}/players/:id`,
     `PATCH ${PRODUCTION_API}/players/:id`,
@@ -93,6 +98,7 @@ test("says gameSeater is resting when the Worker reports D1's daily limit, and k
         body: JSON.stringify({ error: 'daily-limit' }),
       })
     }
+    if (request.method() === 'GET') return route.fulfill(emptyList)
     const body = request.postDataJSON() as { displayName: string }
     return route.fulfill({
       status: 201,

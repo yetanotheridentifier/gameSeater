@@ -5,7 +5,9 @@
  */
 import type { ReactNode } from 'react'
 
-function Icon({ size = 24, className, children }: { size?: number; className?: string; children: ReactNode }) {
+type IconProps = { size?: number | undefined; className?: string | undefined; children: ReactNode }
+
+function Icon({ size = 24, className, children }: IconProps) {
   return (
     <svg
       width={size}
@@ -37,28 +39,49 @@ export const Info = ({ className }: { className?: string }) => (
   </Icon>
 )
 
-export const Clock = () => (
-  <Icon size={36}>
+export const Clock = ({ size }: { size: number }) => (
+  <Icon size={size}>
     <circle cx="12" cy="12" r="9" />
     <path d="M12 7v5l3 2" />
   </Icon>
 )
 
-export const Trash = () => (
+/** A circle with a bar: cancelled. */
+export const Ban = ({ size = 20 }: { size?: number }) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="m5 5 14 14" />
+  </Icon>
+)
+
+export const Pin = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M12 21s-7-6.5-7-12a7 7 0 0 1 14 0c0 5.5-7 12-7 12z" />
+    <circle cx="12" cy="9" r="2.5" />
+  </Icon>
+)
+
+export const Pencil = () => (
   <Icon>
+    <path d="M4 20h4L19 9l-4-4L4 16v4z" />
+  </Icon>
+)
+
+export const Trash = ({ size }: { size?: number }) => (
+  <Icon size={size}>
     <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
   </Icon>
 )
 
-export const Calendar = () => (
-  <Icon>
+export const Calendar = ({ size }: { size?: number }) => (
+  <Icon size={size}>
     <rect x="3" y="5" width="18" height="16" rx="2" />
     <path d="M3 10h18M8 3v4M16 3v4" />
   </Icon>
 )
 
-export const Users = () => (
-  <Icon>
+export const Users = ({ size }: { size?: number }) => (
+  <Icon size={size}>
     <circle cx="9" cy="8" r="4" />
     <path d="M2 21c0-4 3-6 7-6s7 2 7 6" />
     <path d="M16 4a4 4 0 0 1 0 8M22 21c0-3-2-5-4-6" />
@@ -122,8 +145,8 @@ export const UserX = () => (
   </Icon>
 )
 
-export const Link = () => (
-  <Icon size={40}>
+export const Link = ({ size = 40 }: { size?: number }) => (
+  <Icon size={size}>
     <path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" />
     <path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />
   </Icon>

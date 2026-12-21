@@ -1,6 +1,7 @@
 import { displayNameSchema } from '@gameseater/core'
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import type { Api } from '../api.ts'
+import { FormSheet } from '../dialogs.tsx'
 import { ChevronRight, Trash } from '../icons.tsx'
 import NameField from '../onboarding/NameField.tsx'
 import type { StoredPlayer } from '../player.ts'
@@ -79,9 +80,8 @@ function RenameSheet({
   const parsed = displayNameSchema.safeParse(name)
   const canSave = parsed.success && parsed.data !== current && !saving
 
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    if (!parsed.success || !canSave) return
+  async function submit() {
+    if (!parsed.success) return
     setSaving(true)
     setFailed(false)
     try {
@@ -93,35 +93,23 @@ function RenameSheet({
   }
 
   return (
-    <>
-      <div aria-hidden="true" className={scrim} />
-      <form
-        role="dialog"
-        aria-modal="true"
-        aria-label="Change your name"
-        onSubmit={submit}
-        onKeyDown={event => event.key === 'Escape' && onCancel()}
-        className="fixed inset-x-0 top-16 bottom-0 flex flex-col rounded-t-lg bg-bg"
-      >
-        <div className="grid h-14 grid-cols-[96px_minmax(0,1fr)_96px] items-center rounded-t-lg border-b border-separator bg-surface-raised px-2">
-          <button type="button" className={`${textButton} justify-start`} onClick={onCancel}>
-            Cancel
-          </button>
-          <h2 className="text-center text-headline">Name</h2>
-          <button type="submit" className={`${textButton} justify-end font-semibold`} disabled={!canSave}>
-            Save
-          </button>
-        </div>
-        <div className="flex flex-col gap-4 px-4 py-6">
-          <NameField value={name} onChange={setName} autoFocus />
-          {failed && (
-            <div role="status" className={toast}>
-              Couldn&apos;t save. Your changes are still here.
-            </div>
-          )}
-        </div>
-      </form>
-    </>
+    <FormSheet
+      title="Name"
+      label="Change your name"
+      action="Save"
+      canSubmit={canSave}
+      onCancel={onCancel}
+      onSubmit={submit}
+    >
+      <div className="flex flex-col gap-4 px-4 py-6">
+        <NameField value={name} onChange={setName} autoFocus />
+        {failed && (
+          <div role="status" className={toast}>
+            Couldn&apos;t save. Your changes are still here.
+          </div>
+        )}
+      </div>
+    </FormSheet>
   )
 }
 

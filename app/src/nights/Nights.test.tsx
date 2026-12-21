@@ -1,0 +1,315 @@
+import type { NightDetail, NightSummary } from '@gameseater/core'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../api.ts'
+import Nights, { type NightsApi } from './Nights.tsx'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const me = {
+  id: '00000000-0000-4000-8000-000000000001',
+  secret: '5eed0000000000000000000000000001',
+  displayName: 'Jim B',
+  registered: true,
+}
+const credentials = { id: me.id, secret: me.secret }
+const THURSDAY = '00000000-0000-4000-8000-000000000101'
+const SUNDAY = '00000000-0000-4000-8000-000000000102'
+const NIGHT = '00000000-0000-4000-8000-000000000201'
+const OTHER_NIGHT = '00000000-0000-4000-8000-000000000202'
+
+/** A start in the test machine's own zone, so the screen shows the same day and time anywhere. */
+const at = (year: number, month: number, day: number, hour: number) =>
+  new Date(year, month - 1, day, hour).toISOString()
+
+const thursday: NightSummary = {
+  id: NIGHT,
+  groupId: THURSDAY,
+  groupName: 'Thursday Games',
+  startsAt: at(2099, 1, 8, 19),
+  location: 'The Dice Box',
+  status: 'open',
+}
+const sunday: NightSummary = {
+  id: OTHER_NIGHT,
+  groupId: SUNDAY,
+  groupName: 'Sunday Boardgamers',
+  startsAt: at(2099, 1, 11, 14),
+  location: "Jim's",
+  status: 'cancelled',
+}
+const past: NightSummary = { ...thursday, id: OTHER_NIGHT, startsAt: at(2020, 1, 2, 19) }
+const seen = (overrides: Partial<NightDetail> = {}): NightDetail => ({
+  ...thursday,
+  canEdit: false,
+  canDelete: false,
+  ...overrides,
+})
+
+function fakeApi() {
+  return {
+    listGroups: vi.fn<NightsApi['listGroups']>(async () => [
+      { id: SUNDAY, name: 'Sunday Boardgamers', memberCount: 6, role: 'member' },
+      { id: THURSDAY, name: 'Thursday Games', memberCount: 9, role: 'admin' },
+    ]),
+    listNights: vi.fn<NightsApi['listNights']>(async (_credentials, which) =>
+      which === 'past' ? [past] : [thursday, sunday],
+    ),
+    getNight: vi.fn<NightsApi['getNight']>(async () => seen()),
+    createNight: vi.fn<NightsApi['createNight']>(async () => seen({ canEdit: true })),
+    editNight: vi.fn<NightsApi['editNight']>(async () => seen({ canEdit: true, location: "Jim's" })),
+    cancelNight: vi.fn<NightsApi['cancelNight']>(async () => seen({ status: 'cancelled' })),
+    deleteNight: vi.fn<NightsApi['deleteNight']>(async () => undefined),
+    listLocations: vi.fn<NightsApi['listLocations']>(async () => ['The Dice Box', 'The Cardboard Café']),
+  }
+}
+
+type FakeApi = ReturnType<typeof fakeApi>
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+describe('Nights (S5)', () => {
+  it('lists upcoming nights as the server orders them, each with its day, group, time and place', async () => {
+    const api = fakeApi()
+    render(<Nights player={me} api={api} />)
+    const rows = within(await screen.findByRole('list')).getAllByRole('button')
+    expect(rows.map(row => row.textContent)).toEqual([
+      'Thu8JanThursday Games19:00 · The Dice Box',
+      "Sun11JanSunday Boardgamers14:00 · Jim'sCancelled",
+    ])
+    expect(api.listNights).toHaveBeenCalledWith(credentials, 'upcoming')
+    expect(button('Upcoming').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByText(NIGHT)).toBeNull()
+  })
+
+  it('shows past nights, with how long they are kept and no New night', async () => {
+    const api = fakeApi()
+    render(<Nights player={me} api={api} />)
+    await screen.findByRole('list')
+    fireEvent.click(button('Past'))
+    expect(await screen.findByText('Past nights are kept for 3 months.')).toBeTruthy()
+    await waitFor(() => expect(within(screen.getByRole('list')).getAllByRole('button')).toHaveLength(1))
+    expect(api.listNights).toHaveBeenLastCalledWith(credentials, 'past')
+    expect(screen.queryByRole('button', { name: 'New night' })).toBeNull()
+  })
+
+  it('never shows one list’s nights under the other’s heading, however slowly they load', async () => {
+    const api = fakeApi()
+    let answerUpcoming: (nights: NightSummary[]) => void = () => {}
+    api.listNights.mockImplementationOnce(() => new Promise(resolve => (answerUpcoming = resolve)))
+    render(<Nights player={me} api={api} />)
+    fireEvent.click(button('Past'))
+    await screen.findByRole('list')
+    answerUpcoming([thursday, sunday])
+    await waitFor(() => expect(within(screen.getByRole('list')).getAllByRole('button')).toHaveLength(1))
+    expect(screen.queryByText('Sunday Boardgamers')).toBeNull()
+  })
+
+  it('says when no night is planned', async () => {
+    const api = fakeApi()
+    api.listNights.mockResolvedValue([])
+    render(<Nights player={me} api={api} />)
+    expect(await screen.findByText('No nights planned yet.')).toBeTruthy()
+    expect(button('New night')).toBeTruthy()
+  })
+
+  it('tells a player in no group to join one, and offers no New night', async () => {
+    const api = fakeApi()
+    api.listNights.mockResolvedValue([])
+    api.listGroups.mockResolvedValue([])
+    render(<Nights player={me} api={api} />)
+    expect(await screen.findByText(/You're not in a group yet/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'New night' })).toBeNull()
+  })
+
+  it('says when the nights could not be loaded', async () => {
+    const api = fakeApi()
+    api.listNights.mockRejectedValue(new TypeError('offline'))
+    render(<Nights player={me} api={api} />)
+    expect((await screen.findByRole('status')).textContent).toBe("Couldn't load your nights. Check your connection.")
+  })
+})
+
+describe('New night (S7)', () => {
+  async function openForm(api: FakeApi) {
+    render(<Nights player={me} api={api} />)
+    await screen.findByRole('list')
+    fireEvent.click(button('New night'))
+    return screen.getByRole('dialog', { name: 'New night' })
+  }
+
+  it('creates a night in the chosen group at the local date and time, then opens it', async () => {
+    const api = fakeApi()
+    await openForm(api)
+    expect(button('Create').disabled).toBe(true)
+    type('Group', THURSDAY)
+    type('Date', '2099-01-08')
+    type('Start', '19:30')
+    type('Location', ' The Dice Box ')
+    expect(screen.getByText('Thu 8 Jan')).toBeTruthy()
+    expect(screen.getByText('19:30')).toBeTruthy()
+    fireEvent.click(button('Create'))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Thursday Games' })).toBeTruthy()
+    expect(api.createNight).toHaveBeenCalledWith(credentials, THURSDAY, {
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      startsAt: new Date(2099, 0, 8, 19, 30).toISOString(),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      location: 'The Dice Box',
+    })
+  })
+
+  it('starts on a date and time that are still to come, at 19:00', async () => {
+    await openForm(fakeApi())
+    const date = (screen.getByLabelText('Date') as HTMLInputElement).value
+    const time = (screen.getByLabelText('Start') as HTMLInputElement).value
+    expect(time).toBe('19:00')
+    expect(new Date(`${date}T${time}`).getTime()).toBeGreaterThan(Date.now())
+  })
+
+  it('advises against a home address, and offers the group’s past locations as you type', async () => {
+    const api = fakeApi()
+    await openForm(api)
+    type('Group', THURSDAY)
+    expect(screen.getByText("Don't enter a home address.")).toBeTruthy()
+    expect((screen.getByLabelText('Location') as HTMLInputElement).placeholder).toBe("Venue, or e.g. Jim's")
+    expect(screen.queryByRole('list', { name: 'Previous locations' })).toBeNull()
+    type('Location', 'The')
+    const offered = await screen.findByRole('list', { name: 'Previous locations' })
+    expect(api.listLocations).toHaveBeenLastCalledWith(credentials, THURSDAY, 'The')
+    fireEvent.click(within(offered).getByRole('button', { name: 'The Cardboard Café' }))
+    expect((screen.getByLabelText('Location') as HTMLInputElement).value).toBe('The Cardboard Café')
+    expect(screen.queryByRole('list', { name: 'Previous locations' })).toBeNull()
+  })
+
+  it('will not create a night that has already started, and says why', async () => {
+    await openForm(fakeApi())
+    type('Location', 'The Dice Box')
+    expect(button('Create').disabled).toBe(false)
+    type('Date', '2020-01-08')
+    expect(button('Create').disabled).toBe(true)
+    expect(screen.getByText('Choose a time that is still to come.')).toBeTruthy()
+  })
+
+  it('keeps what was typed when saving fails, and retries with the same night ID', async () => {
+    const api = fakeApi()
+    api.createNight.mockRejectedValueOnce(new TypeError('offline'))
+    await openForm(api)
+    type('Location', 'The Dice Box')
+    fireEvent.click(button('Create'))
+    expect(await screen.findByText("Couldn't save. Your changes are still here.")).toBeTruthy()
+    fireEvent.click(button('Create'))
+    await waitFor(() => expect(api.createNight).toHaveBeenCalledTimes(2))
+    const [first, second] = api.createNight.mock.calls
+    expect(second?.[2].id).toBe(first?.[2].id)
+  })
+})
+
+describe('Night (S6)', () => {
+  async function openNight(api: FakeApi) {
+    render(<Nights player={me} api={api} openNightId={NIGHT} />)
+    await screen.findByText('Thu 8 Jan · 19:00')
+  }
+
+  it('shows the group, date, time and place, and offers another member nothing to change', async () => {
+    await openNight(fakeApi())
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Thursday Games')
+    expect(screen.getByText('The Dice Box')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Edit night' })).toBeNull()
+  })
+
+  it('goes back to the list', async () => {
+    await openNight(fakeApi())
+    fireEvent.click(button('Back'))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Nights' })).toBeTruthy()
+  })
+
+  it('shares the deep link with the share sheet, or copies it where there is none', async () => {
+    const link = `${window.location.origin}/n/${NIGHT}`
+    const share = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { ...navigator, share })
+    await openNight(fakeApi())
+    fireEvent.click(button('Share night'))
+    await waitFor(() => expect(share).toHaveBeenCalledWith({ title: 'Thursday Games', url: link }))
+    cleanup()
+
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { ...navigator, share: undefined, clipboard: { writeText } })
+    await openNight(fakeApi())
+    fireEvent.click(button('Share night'))
+    expect((await screen.findByRole('status')).textContent).toBe('Copied. Paste it into your group chat.')
+    expect(writeText).toHaveBeenCalledWith(link)
+  })
+
+  it('lets whoever manages the night edit it', async () => {
+    const api = fakeApi()
+    api.getNight.mockResolvedValue(seen({ canEdit: true }))
+    await openNight(api)
+    fireEvent.click(button('Edit night'))
+    expect(screen.getByRole('dialog', { name: 'Edit night' })).toBeTruthy()
+    expect(screen.queryByLabelText('Group')).toBeNull()
+    expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2099-01-08')
+    expect((screen.getByLabelText('Start') as HTMLInputElement).value).toBe('19:00')
+    expect(button('Save').disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Delete night' })).toBeNull()
+    type('Location', "Jim's")
+    fireEvent.click(button('Save'))
+    expect(await screen.findByText("Jim's")).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.editNight).toHaveBeenCalledWith(credentials, NIGHT, { startsAt: thursday.startsAt, location: "Jim's" })
+  })
+
+  it('cancels after asking, and then shows the night as cancelled with nothing to do', async () => {
+    const api = fakeApi()
+    api.getNight.mockResolvedValue(seen({ canEdit: true }))
+    await openNight(api)
+    fireEvent.click(button('Edit night'))
+    fireEvent.click(button('Cancel night'))
+    let confirm = screen.getByRole('dialog', { name: 'Cancel this night?' })
+    expect(within(confirm).getByText("Everyone in Thursday Games will see it's cancelled.")).toBeTruthy()
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Keep night' }))
+    expect(api.cancelNight).not.toHaveBeenCalled()
+
+    fireEvent.click(button('Cancel night'))
+    confirm = screen.getByRole('dialog', { name: 'Cancel this night?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel night' }))
+    expect(await screen.findByRole('heading', { name: 'This night is cancelled' })).toBeTruthy()
+    expect(api.cancelNight).toHaveBeenCalledWith(credentials, NIGHT)
+    expect(screen.getByText('Thu 8 Jan · 19:00 · The Dice Box')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Share night' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit night' })).toBeNull()
+  })
+
+  it('lets a group admin delete the night after asking, and returns to the list', async () => {
+    const api = fakeApi()
+    api.getNight.mockResolvedValue(seen({ canEdit: true, canDelete: true }))
+    await openNight(api)
+    fireEvent.click(button('Edit night'))
+    fireEvent.click(button('Delete night'))
+    const confirm = screen.getByRole('dialog', { name: 'Delete this night?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Delete night' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Nights' })).toBeTruthy()
+    expect(api.deleteNight).toHaveBeenCalledWith(credentials, NIGHT)
+  })
+
+  it('shows that a link does not work when the server gives no such night, naming nothing', async () => {
+    const api = fakeApi()
+    api.getNight.mockRejectedValue(new ApiError(404, 'not-found'))
+    render(<Nights player={me} api={api} openNightId={NIGHT} />)
+    expect(await screen.findByRole('heading', { name: "This link doesn't work" })).toBeTruthy()
+    expect(screen.queryByText(/Thursday|Dice/)).toBeNull()
+    fireEvent.click(button('Go to my nights'))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Nights' })).toBeTruthy()
+  })
+
+  it('blames the connection, not the link, for any other failure', async () => {
+    const api = fakeApi()
+    api.getNight.mockRejectedValue(new TypeError('offline'))
+    render(<Nights player={me} api={api} openNightId={NIGHT} />)
+    expect((await screen.findByRole('status')).textContent).toBe("Couldn't load this night. Check your connection.")
+    expect(screen.queryByText("This link doesn't work")).toBeNull()
+  })
+})

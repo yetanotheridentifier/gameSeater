@@ -157,6 +157,52 @@ describe('the group calls', () => {
   })
 })
 
+describe('the night calls', () => {
+  const groupId = '00000000-0000-4000-8000-000000000101'
+  const night = {
+    id: '00000000-0000-4000-8000-000000000201',
+    groupId,
+    groupName: 'Thursday Games',
+    startsAt: '2027-01-07T19:00:00.000Z',
+    location: 'The Dice Box',
+    status: 'open' as const,
+  }
+  const detail = { ...night, canEdit: true, canDelete: false }
+
+  it.each([
+    ['upcoming', '?from=now'],
+    ['past', '?to=now'],
+  ] as const)('list %s nights', async (which, query) => {
+    const { calls, api } = recorder(200, [night])
+    expect(await api.listNights(me, which)).toEqual([night])
+    expect(calls[0]?.url).toBe(`${BASE}/nights${query}`)
+    expect(calls[0]?.init.method).toBe('GET')
+    expectSecretOnlyInItsHeader(calls[0]!)
+  })
+
+  it('create, edit, cancel and delete a night', async () => {
+    const { calls, api } = recorder(200, detail)
+    const body = { id: night.id, startsAt: night.startsAt, timeZone: 'Europe/London', location: night.location }
+    expect(await api.createNight(me, groupId, body)).toEqual(detail)
+    expect(await api.editNight(me, night.id, { startsAt: night.startsAt, location: "Jim's" })).toEqual(detail)
+    expect(await api.cancelNight(me, night.id)).toEqual(detail)
+    await api.deleteNight(me, night.id)
+    expect(calls.map(({ url, init }) => [init.method, url.slice(BASE.length), init.body])).toEqual([
+      ['POST', `/groups/${groupId}/nights`, JSON.stringify(body)],
+      ['PATCH', `/nights/${night.id}`, JSON.stringify({ startsAt: night.startsAt, location: "Jim's" })],
+      ['PATCH', `/nights/${night.id}`, JSON.stringify({ cancel: true })],
+      ['DELETE', `/nights/${night.id}`, undefined],
+    ])
+    calls.forEach(expectSecretOnlyInItsHeader)
+  })
+
+  it('ask for locations with what was typed encoded in the query', async () => {
+    const { calls, api } = recorder(200, ['Dice & Co'])
+    expect(await api.listLocations(me, groupId, 'Dice &')).toEqual(['Dice & Co'])
+    expect(calls[0]?.url).toBe(`${BASE}/groups/${groupId}/locations?q=Dice%20%26`)
+  })
+})
+
 describe('watchDailyLimit', () => {
   it('tells the app when any call meets the daily limit, and still fails the call', async () => {
     const { api } = recorder(503, { error: 'daily-limit' })

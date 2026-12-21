@@ -1,10 +1,12 @@
 import { inviteLink, type GroupDetail as Detail } from '@gameseater/core'
 import { useEffect, useState } from 'react'
 import { ApiError, type Api } from '../api.ts'
-import { ChevronLeft, ChevronRight, Crown, LogOut, Rotate, Share, UserX } from '../icons.tsx'
+import { ActionSheet, ConfirmDialog } from '../dialogs.tsx'
+import { ChevronRight, Crown, LogOut, Rotate, Share, UserX } from '../icons.tsx'
 import type { StoredPlayer } from '../player.ts'
+import ScreenHeader from '../ScreenHeader.tsx'
+import { shareLink } from '../shareLink.ts'
 import { listRow, sheetAction, toast } from '../ui.ts'
-import { ActionSheet, ConfirmDialog } from './dialogs.tsx'
 import { currentCode, rememberCode } from './inviteCodes.ts'
 
 type Props = {
@@ -46,17 +48,8 @@ export default function GroupDetail({ player, groupId, api, onBack, onLeft }: Pr
 
   async function share() {
     if (!group || !code) return
-    const link = inviteLink(window.location.origin, group.id, code)
-    try {
-      if (typeof navigator.share === 'function') {
-        await navigator.share({ title: group.name, url: link })
-        return
-      }
-      await navigator.clipboard.writeText(link)
-      setNotice('Invite link copied')
-    } catch {
-      // The player closed the share sheet, or the clipboard was refused: nothing to undo.
-    }
+    const copied = await shareLink(group.name, inviteLink(window.location.origin, group.id, code))
+    if (copied) setNotice('Invite link copied')
   }
 
   async function memberAction(member: Member, action: 'admin' | 'remove') {
@@ -75,19 +68,7 @@ export default function GroupDetail({ player, groupId, api, onBack, onLeft }: Pr
 
   return (
     <div className="flex h-full flex-col">
-      <header className="border-b border-separator bg-surface pt-[env(safe-area-inset-top)]">
-        <div className="grid h-header-height grid-cols-[88px_minmax(0,1fr)_88px] items-center px-1">
-          <button
-            type="button"
-            aria-label="Back"
-            onClick={onBack}
-            className="flex size-touch-min items-center justify-center text-accent focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            <ChevronLeft />
-          </button>
-          <h1 className="truncate text-center text-headline">{group?.name ?? ''}</h1>
-        </div>
-      </header>
+      <ScreenHeader title={group?.name ?? ''} onBack={onBack} />
       {failed && (
         <div role="status" className={`${toast} m-4`}>
           Couldn&apos;t load this group. Check your connection.

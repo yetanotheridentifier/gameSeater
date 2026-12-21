@@ -83,7 +83,7 @@ so the browser withholds it from the page.
 | Preview | `https://*.gameseater.pages.dev`: exactly one DNS label (letters, digits, inner dashes) before the domain, over HTTPS, with no port. Pages preview and branch-alias URLs have that shape; the bare domain, deeper subdomains and look-alike domains do not match |
 | Local | `http://localhost:5173`, `http://localhost:4173` |
 
-Preflights allow the methods `GET`, `POST`, `PUT`, `PATCH` and the request headers `Content-Type`,
+Preflights allow the methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and the request headers `Content-Type`,
 `X-Player-Id`, `X-Player-Secret` and `X-Turnstile-Token`, cached for 10 minutes; requested headers outside that list are
 never echoed back. `Access-Control-Allow-Credentials` is never sent: players authenticate with
 headers, not cookies. Responses carry `Vary: Origin`. `worker/src/cors.test.ts` and
@@ -158,8 +158,8 @@ current join code and an unused creation code of its own:
 - **anonymous**: no identity headers.
 - **non-member**: a registered player in no group.
 - **member**: registered, then joined with the code.
-- **organiser**: groups have no organiser role (the organiser is the member who made a night), so until
-  nights exist this caller is a plain member.
+- **organiser**: a plain member who made the night that fills `:nightId`. For every other caller, the
+  group's creator made it.
 - **admin**: a member the group's creator made admin; the creator stays admin too.
 - **removed member**: joined, then removed by the admin. The code has not been rotated since, so the
   old link still works for them (removal is not a ban).
@@ -176,15 +176,37 @@ current join code and an unused creation code of its own:
 | `GET /groups/:groupId` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `PATCH /groups/:groupId` (rotate the code) | members | 401 | 404 | 403 | 403 | 200 | 404 |
 | `POST /groups/:groupId/leave` | members | 401 | 404 | 204 | 204 | 204 | 404 |
+| `GET /nights` | player | 401 | 200 | 200 | 200 | 200 | 200 |
+| `POST /groups/:groupId/nights` | members | 401 | 404 | 201 | 201 | 201 | 404 |
+| `GET /groups/:groupId/locations` | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `GET /nights/:nightId` | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `PATCH /nights/:nightId` (edit) | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `DELETE /nights/:nightId` | members | 401 | 404 | 403 | 403 | 204 | 404 |
 
-A member who is not an admin gets 403 from `PATCH /groups/:groupId`: they can already see the group,
-so 403 reveals nothing.
+A member who is not an admin gets 403 from `PATCH /groups/:groupId`, and from changing a night they
+do not manage: they can already see the group and the night, so 403 reveals nothing. `GET /nights`
+names no group, so it has no 404: it lists only the nights of groups the caller is in now, which is an
+empty list for a non-member.
 
 `worker/src/players.test.ts` covers what the matrix cannot: another player's ID gets 404, a wrong
 secret 401, a deleted player 401, an ID registered with another secret 409, and a missing or failing
 Turnstile token 403. `worker/src/groups.test.ts` does the same for groups: a reused creation code, a
 code never issued, a wrong join code, a code from another group, a rotated code, and a removed
 member's old code after rotation are all refused; the 11th code check a minute from one IP gets 429.
+`worker/src/nights.test.ts` checks that one group's nights and locations never reach another group's
+members, in the lists, by ID or as suggestions.
+
+## Nights and retention
+
+A night's share link carries only its ID, which grants nothing: membership is checked on every request.
+The app takes the ID out of the address bar as soon as it has read it.
+
+A location is free text that every member of the group can read, so the form says "Don't enter a home
+address." It is capped at 200 characters and limited to letters, numbers, punctuation and spaces.
+
+Nights, and every row that refers to them, are deleted 3 months after they start, whether or not they
+were cancelled, by a daily scheduled run (`operations.md`, Purging old nights). A group admin can
+delete one sooner.
 
 ## Group codes
 

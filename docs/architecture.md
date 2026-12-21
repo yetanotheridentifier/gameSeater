@@ -7,9 +7,9 @@ flow of a request.
 
 | Package | Holds |
 | --- | --- |
-| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
-| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts` holds the player endpoints; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
-| `app` | The PWA. `src/api.ts` is the only module that calls the Worker; `src/player.ts` keeps this device's identity in localStorage; screens live under `src/onboarding/` and `src/me/`, shared states under `src/states/`; `src/TurnstileWidget.tsx` renders Cloudflare's widget |
+| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the group and night schemas (`groups.ts`, `nights.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
+| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts`, `src/groups.ts` and `src/nights.ts` hold the endpoints, and `src/index.ts` also runs the daily purge of old nights; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
+| `app` | The PWA. `src/api.ts` is the only module that calls the Worker; `src/player.ts` keeps this device's identity in localStorage; screens live under `src/onboarding/`, `src/nights/`, `src/groups/` and `src/me/`, shared states under `src/states/`, sheets and dialogs in `src/dialogs.tsx`; `src/TurnstileWidget.tsx` renders Cloudflare's widget |
 
 ## Identity
 
@@ -65,6 +65,30 @@ the last admin while others remain (409 `last-admin`), so a group always has an 
 player takes them out of every group. Groups have no organiser role: the organiser is the member who
 made a night.
 
+## Nights
+
+Any member can plan a night in their group and becomes its organiser. The organiser and the group's
+admins can edit its start and location, or cancel it: a cancelled night stays in the lists, marked, and
+cannot be edited or brought back. Only a group admin can delete a night outright. A start must be still
+to come when the night is made or moved; an unchanged start may have passed, so the place can be
+corrected during the night. A night is upcoming until its start time and past from then on.
+
+Starts are stored in UTC and shown in the viewer's own zone (`nightTime` in
+`packages/core/src/nights.ts`); the zone of the player who made the night is kept with it. The
+location is free text of up to 200 characters. While it is typed, the form offers up to 10 of the
+group's own earlier locations that start with the same letters, latest first, cancelled nights
+included. Upper and lower case match for the letters A to Z only.
+
+Nights are deleted 3 months after they start by a daily scheduled run (`operations.md`).
+
+A night's share link is `/n/<nightId>`. The app reads the ID once, replaces the address with `/` so
+the ID is not left on show, and opens the night after any onboarding. The link grants nothing: only
+current members of the group get the night, and everyone else sees "This link doesn't work" (S16),
+as they do for a night that never existed or has been deleted.
+
+The client makes the night's ID when the New night form opens and sends the same one on every try, so
+a retry after a lost answer finds the night already made.
+
 ## Data model
 
 D1 is SQLite. Tables are `STRICT`, times are UTC as ISO 8601 text with milliseconds (what
@@ -104,6 +128,22 @@ recovery codes.
 
 An index on `memberships (player_id)` for current members serves the "my groups" list.
 
+### `nights` (`worker/migrations/0004_nights.sql`)
+
+| Column | Notes |
+| --- | --- |
+| `id TEXT PRIMARY KEY` | The client's UUIDv4 |
+| `group_id`, `organiser_id` | The group, and the player who made the night |
+| `starts_at_utc` | A `CHECK` holds it to the millisecond UTC form, because the lists and the purge compare it as text |
+| `tz` | The IANA zone of the organiser's device when the night was made |
+| `location` | 1 to 200 characters |
+| `status` | `open`, `locked` or `cancelled` |
+| `created_at`, `updated_at` | |
+
+An index on `(group_id, starts_at_utc)` serves the lists and the location suggestions. Every table that
+refers to `nights` must say `ON DELETE CASCADE`, so that deleting a night, by hand or by the purge,
+takes everything about it; `worker/src/nights.test.ts` fails on a table that does not.
+
 ## API
 
 Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`, see
@@ -122,8 +162,15 @@ Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`
 | `GET /groups/:groupId` | Members | | 200 `{ "id", "name", "role", "codeIssuedAt", "members": [{ "id", "displayName", "role" }] }` |
 | `PATCH /groups/:groupId` | Admins | One of `{ "name" }`, `{ "rotateCode": true }`, `{ "removeMember": playerId }`, `{ "makeAdmin": playerId }` | 200 with the group, or `{ "group", "joinCode" }` after a rotation; 403 for a member who is not an admin; 404 when the target is not a member; 409 `last-admin` when the last admin removes themself while others remain |
 | `POST /groups/:groupId/leave` | Members | | 204; 409 `last-admin` as above |
+| `GET /nights` | Any player | | 200 `[{ "id", "groupId", "groupName", "startsAt", "location", "status" }]` across the caller's groups: upcoming, soonest first (no query, or `?from=now`), or past, latest first (`?to=now`); 400 `invalid-query` for any other query |
+| `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }` | 201 with the night (a list entry plus `canEdit` and `canDelete`); 200 when the same player retries the same night; 400 `starts-in-past`; 409 `id-taken` |
+| `GET /groups/:groupId/locations?q=` | Members | | 200 with up to 10 locations as strings; 400 `invalid-query` |
+| `GET /nights/:nightId` | Members of its group | | 200 with the night |
+| `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }`, or `{ "cancel": true }` | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night |
+| `DELETE /nights/:nightId` | Group admins | | 204; 403 for another member, the organiser included |
 
-Every `/groups/:groupId` path answers 404 to a non-member, a removed member and an unknown group alike.
+Every `/groups/:groupId` and `/nights/:nightId` path answers 404 to a non-member, a removed member and
+an unknown group or night alike.
 
 No response carries the secret or its hash. Every endpoint can also answer:
 
