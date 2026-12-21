@@ -31,7 +31,7 @@ const reply = (playerId: string, attendance: 'yes' | 'maybe', ...choices: string
   playerId,
   displayName: 'Any Name',
   attendance,
-  ranking: choices.map((choice, i) => ({ gameId: choice.replace('*', ''), rank: i + 1, canTeach: choice.endsWith('*') })),
+  ranking: choices.map((choice, i) => ({ gameId: choice.replace(/\*$/, ''), rank: i + 1, canTeach: choice.endsWith('*') })),
 })
 const responses = [
   reply(jim, 'yes', `${brass}*`, `${cascadia}*`),

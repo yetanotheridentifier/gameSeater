@@ -91,7 +91,7 @@ async function suggest(name: string, counts: object = { preferredPlayers: 3 }) {
 const answer = (player: Player, attendance: Reply, ...games: string[]) =>
   send(worker.fetch, 'PUT', `/nights/${nightId}/my-response`, player, {
     attendance,
-    ranking: games.map((game, i) => ({ gameId: game.replace('*', ''), rank: i + 1, canTeach: game.endsWith('*') })),
+    ranking: games.map((game, i) => ({ gameId: game.replace(/\*$/, ''), rank: i + 1, canTeach: game.endsWith('*') })),
   })
 async function respond(...args: Parameters<typeof answer>) {
   const { status } = await answer(...args)
