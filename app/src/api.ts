@@ -3,6 +3,7 @@
  * `X-Player-Secret` headers: the secret never goes in a URL, a body or a cookie (api.test.ts).
  */
 import {
+  gameNameListSchema,
   groupDetailSchema,
   groupListSchema,
   groupWithCodeSchema,
@@ -203,7 +204,7 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
      */
     suggestGame: async (credentials: Credentials, nightId: string, game: CreateSuggestionBody) =>
       parsed(await send('POST', `${nightPath(nightId)}/suggestions`, credentials, game), nightDetailSchema),
-    /** Suggester only (FR-GS-4), as is withdrawing. */
+    /** Suggester only (FR-GS-4); a group admin may withdraw too. */
     editGame: async (credentials: Credentials, suggestionId: string, game: GameDetails) =>
       parsed(await send('PATCH', suggestionPath(suggestionId), credentials, game), nightDetailSchema),
     withdrawGame: async (credentials: Credentials, suggestionId: string) =>
@@ -213,6 +214,12 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
       parsed(
         await send('GET', `${groupPath(groupId)}/locations?q=${encodeURIComponent(typed)}`, credentials, undefined),
         locationListSchema,
+      ),
+    /** Names of games suggested on the group's nights that start with `typed`, accents aside. */
+    listGameNames: async (credentials: Credentials, groupId: string, typed: string) =>
+      parsed(
+        await send('GET', `${groupPath(groupId)}/games?q=${encodeURIComponent(typed)}`, credentials, undefined),
+        gameNameListSchema,
       ),
   }
 }

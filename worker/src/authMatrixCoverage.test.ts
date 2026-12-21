@@ -118,6 +118,13 @@ describe('matrixProblems', () => {
     expect(matrixProblems([healthRow, healthRow])).toEqual(['GET /health has more than one row'])
   })
 
+  it('accepts rows for one route that say what differs, and flags two that say the same', () => {
+    const edit: MatrixRow = { ...healthRow, variant: 'edit' }
+    expect(matrixProblems([edit, { ...healthRow, variant: 'withdraw' }])).toEqual([])
+    expect(matrixProblems([edit, edit])).toEqual(['GET /health (edit) has more than one row'])
+    expect(matrixProblems([healthRow, edit])).toEqual(['GET /health has rows with and without a variant'])
+  })
+
   it('lists every caller kind the spec names', () => {
     expect(CALLERS).toEqual(['anonymous', 'nonMember', 'member', 'organiser', 'admin', 'removedMember'])
   })

@@ -5,6 +5,7 @@
  */
 import { z } from 'zod'
 import { freeTextSchema, nameKey, playerIdSchema } from './identity.ts'
+import { API_LIMITS } from './limits.ts'
 import { OPTIMISER_LIMITS } from './optimiser/schema.ts'
 
 /** The fewest and most players any of a game's three counts can say: what the optimiser accepts. */
@@ -47,7 +48,7 @@ export const createSuggestionBodySchema = z
   .refine(maxFits, maxMessage)
 export type CreateSuggestionBody = z.infer<typeof createSuggestionBodySchema>
 
-/** `PATCH /suggestions/:suggestionId`, for the suggester only: edit, or withdraw (FR-GS-4). */
+/** `PATCH /suggestions/:suggestionId`: edit, for the suggester only, or withdraw, for a group admin too (FR-GS-4). */
 export const updateSuggestionBodySchema = z.union([
   z.strictObject(game).refine(minFits, minMessage).refine(maxFits, maxMessage),
   z.strictObject({ withdraw: z.literal(true) }),
@@ -87,3 +88,20 @@ export function findSuggestion<T extends { id: string; name: string }>(
   const key = nameKey(name)
   return suggestions.find(suggestion => suggestion.id !== exceptId && nameKey(suggestion.name) === key)
 }
+
+/** `GET /groups/:groupId/games`: names suggested on the group's nights that start with what was typed. */
+export const gameNameListSchema = z.array(gameNameSchema)
+
+/**
+ * The first `API_LIMITS.typeAheadOffers` of `names` that start with `typed`, in the order given. As in
+ * `nameKey`, case, spaces and punctuation do not count; nor do accents, so "cafe" finds "Café" and
+ * nobody adds a second spelling. Accents still tell two games apart on a night (`findSuggestion`).
+ */
+export function matchingGameNames(typed: string, names: readonly string[]): string[] {
+  const start = withoutAccents(nameKey(typed))
+  return names
+    .filter(name => withoutAccents(nameKey(name)).startsWith(start))
+    .slice(0, API_LIMITS.typeAheadOffers)
+}
+
+const withoutAccents = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '')

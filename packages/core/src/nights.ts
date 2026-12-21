@@ -5,8 +5,7 @@
  */
 import { z } from 'zod'
 import { groupIdSchema, groupNameSchema } from './groups.ts'
-import { freeTextSchema, playerIdSchema, tidyText } from './identity.ts'
-import { API_LIMITS } from './limits.ts'
+import { freeTextSchema, playerIdSchema } from './identity.ts'
 import { suggestionSchema } from './suggestions.ts'
 
 export const NIGHT_LIMITS = Object.freeze({
@@ -17,8 +16,6 @@ export const NIGHT_LIMITS = Object.freeze({
    * that started this long ago is past wherever it was, so its zone need not be looked at.
    */
   longestDayHours: 48,
-  /** Most locations the type-ahead offers at once. */
-  locationSuggestions: 10,
   /** Longest IANA time zone name accepted; the longest in use has 32 characters. */
   timeZoneMax: 64,
 })
@@ -48,10 +45,7 @@ const LOCATION_CHARACTERS = /^[\p{L}\p{M}\p{N}\p{P}+ ]+$/u
 /** Where a night is (FR-GN-2): tidied like a name, then 1 to 200 characters from the allowed set. */
 export const locationSchema = freeTextSchema(LOCATION_CHARACTERS, 'use letters, digits, spaces and punctuation')
 
-/** `GET /groups/:groupId/locations`: what has been typed so far. */
-export const locationQuerySchema = z.strictObject({
-  q: z.string().max(API_LIMITS.textFieldMax).default('').transform(tidyText),
-})
+/** `GET /groups/:groupId/locations`: the group's past locations that start with what was typed. */
 export const locationListSchema = z.array(locationSchema)
 
 /** `POST /groups/:groupId/nights`: the client's new night ID, and the night. */
@@ -96,7 +90,10 @@ export const nightDetailSchema = nightSummarySchema.extend({
   canSuggest: z.boolean(),
   /** The organiser or a group admin, while the night is not cancelled: they may edit and cancel it. */
   canEdit: z.boolean(),
-  /** A group admin: they may delete the night before it is purged. */
+  /**
+   * A group admin: they may delete the night before it is purged and, while it takes games, withdraw
+   * anyone's game.
+   */
   canDelete: z.boolean(),
 })
 export type NightDetail = z.infer<typeof nightDetailSchema>

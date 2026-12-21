@@ -17,6 +17,7 @@ export type NightsApi = Pick<
   | 'cancelNight'
   | 'deleteNight'
   | 'listLocations'
+  | 'listGameNames'
   | 'suggestGame'
   | 'editGame'
   | 'withdrawGame'

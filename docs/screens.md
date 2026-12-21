@@ -27,7 +27,7 @@ Sixteen MVP screens. IDs (S1, S2, and so on) are used in the map and the design 
 | S5 | Night list (upcoming, History toggle) | Nights | Members | FR-GN-5 | #12 |
 | S6 | Night detail | Nights | Members of the night’s group | FR-GN-3, FR-GN-6, FR-RP-1, FR-RP-6 | #12 |
 | S7 | Create or edit night | Nights (sheet) | Any member; edit for organiser and admins | FR-GN-1, FR-GN-2, FR-GN-4 | #13 |
-| S8 | Suggest or edit a game | Nights (sheet) | Members; edit for the suggester | FR-GS-1 to FR-GS-4 | #14 |
+| S8 | Suggest or edit a game | Nights (sheet) | Members; edit for the suggester; withdraw for the suggester and admins | FR-GS-1 to FR-GS-4, FR-GS-6 | #14 |
 | S9 | My response: attend, rank, Can teach | Nights | Members | FR-RP-1 to FR-RP-5 | #15 |
 | S10 | Table plan | Nights | Organiser and admins edit; members view once published | FR-TP-1 to FR-TP-5, FR-TP-7 | #16 |
 | S11 | Export and share | Nights (sheet) | Organiser and admins | FR-TP-6 | #17 |

@@ -10,4 +10,8 @@ export const API_LIMITS = Object.freeze({
   suggestionsPerNight: 30,
   /** Longest free-text field, in characters, unless the field has a tighter cap of its own. */
   textFieldMax: 200,
+  /** Most entries a type-ahead offers at once: a night's location, a game's name. */
+  typeAheadOffers: 10,
+  /** Most of a group's game names the type-ahead looks through, the latest suggested first. */
+  gameNamesSearched: 1000,
 })

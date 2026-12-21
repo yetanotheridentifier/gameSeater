@@ -99,8 +99,10 @@ a retry after a lost answer finds the night already made.
 
 Any member suggests a game for a night that is open and not past (`canSuggest`): not one that is locked,
 cancelled or over by `nightIsPast`. While that holds, the player who suggested a game can edit or
-withdraw it. Nobody else can, the organiser and group admins included, so a game whose suggester has
-left the group stays on the night. A past, locked or cancelled night keeps its games as they are.
+withdraw it. A group admin can withdraw anyone's game, including one whose suggester has left the group,
+but not edit it: the app gives admins a withdraw button on the rows of other players' games. The night's
+organiser can do neither unless they are an admin. A past, locked or cancelled night keeps its games as
+they are.
 
 A suggestion says how many players the game is best with ("Best"), 2 to 30, and may set a min and a
 max around it. One that is not set is automatic: it is stored as `NULL` and follows Best, one either
@@ -113,8 +115,20 @@ with the night's games and, on a match, offers "Rank it instead", which closes t
 game in the list. The server refuses a duplicate the form could not know about, and the app then
 reloads the night, so the same prompt appears.
 
-Both rules hold against requests that arrive together, because the database applies them: a unique
-index holds names, and the insert statement itself counts the night's games and checks its status.
+While a name is typed, the form offers up to 10 names of games suggested on the group's nights (FR-GS-6),
+this one and cancelled ones included, most recently suggested first. Matching (`matchingGameNames` in
+`packages/core/src/suggestions.ts`) is by the start of the name key with accents ignored too, so "cafe"
+offers "Café" and near-duplicate spellings are avoided. A letter such as "ø", which Unicode does not
+treat as an accented one, matches only itself. Each name key is offered once, as it was last spelled.
+Withdrawn games are left out, since a name may have been withdrawn for being wrong. SQLite cannot ignore
+accents, so the Worker reads the group's names, at most the latest 1,000
+(`API_LIMITS.gameNamesSearched`), and matches them itself. Picking a name fills in the name only. The
+form shares its type-ahead with the location field (`useTypeAhead.ts` and `Offers.tsx` in
+`app/src/nights`).
+
+The duplicate rule and the cap of 30 hold against requests that arrive together, because the database
+applies them: a unique index holds names, and the insert statement itself counts the night's games and
+checks its status.
 
 **Withdrawing is a soft delete**: it sets `withdrawn_at` and keeps the row.
 
@@ -218,11 +232,12 @@ Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`
 | `GET /nights` | Any player | | 200 `[{ "id", "groupId", "groupName", "startsAt", "location", "status" }]` across the caller's groups: upcoming, soonest first (no query, or `?from=now`), or past, latest first (`?to=now`); 400 `invalid-query` for any other query |
 | `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }` | 201 with the night: a list entry plus `canEdit`, `canDelete`, `canSuggest` and `"suggestions": [{ "id", "name", "preferredPlayers", "minPlayers", "maxPlayers", "canEdit" }]`, oldest first, with a `null` min or max for an automatic one; 200 when the same player retries the same night; 400 `starts-in-past`; 409 `id-taken` |
 | `GET /groups/:groupId/locations?q=` | Members | | 200 with up to 10 locations as strings; 400 `invalid-query` |
+| `GET /groups/:groupId/games?q=` | Members | | 200 with up to 10 game names as strings; 400 `invalid-query` |
 | `GET /nights/:nightId` | Members of its group | | 200 with the night |
 | `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }`, or `{ "cancel": true }` | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night |
 | `DELETE /nights/:nightId` | Group admins | | 204; 403 for another member, the organiser included |
 | `POST /nights/:nightId/suggestions` | Members of its group | `{ "id", "name", "preferredPlayers" }`, and optionally `"minPlayers"` and `"maxPlayers"` (missing or `null` for automatic) | 201 with the night; 200 when the same player retries the same suggestion; 409 `duplicate`, `cap-reached` (30 on the night), `night-closed` or `id-taken` |
-| `PATCH /suggestions/:suggestionId` | The suggester | The same fields without the ID, all replaced, or `{ "withdraw": true }` | 200 with the night, also when it is already withdrawn; 403 for any other member; 404 for editing a withdrawn game; 409 `duplicate` or `night-closed` |
+| `PATCH /suggestions/:suggestionId` | The suggester; group admins to withdraw only | The same fields without the ID, all replaced, or `{ "withdraw": true }` | 200 with the night, also when it is already withdrawn; 403 for any other member, and for an admin editing someone else's game; 404 for editing a withdrawn game; 409 `duplicate` or `night-closed` |
 
 Every `/groups/:groupId`, `/nights/:nightId` and `/suggestions/:suggestionId` path answers 404 to a
 non-member, a removed member and an unknown group, night or suggestion alike.

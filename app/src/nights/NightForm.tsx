@@ -6,15 +6,14 @@ import {
   type GroupSummary,
   type NightDetail,
 } from '@gameseater/core'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { FormSheet } from '../dialogs.tsx'
 import { Calendar, Clock, Pin, Users, Warning } from '../icons.tsx'
 import type { StoredPlayer } from '../player.ts'
 import { textField, toast } from '../ui.ts'
 import type { NightsApi } from './Nights.tsx'
-
-/** How long typing pauses before the past locations are asked for, in milliseconds. */
-const TYPING_PAUSE = 200
+import Offers from './Offers.tsx'
+import { useTypeAhead } from './useTypeAhead.ts'
 
 type Props = {
   title: string
@@ -61,7 +60,6 @@ export default function NightForm({
   onSubmit,
   children,
 }: Props) {
-  const { id: playerId, secret } = player
   // The time a start is judged against, read again each time the date or start changes.
   const [now, setNow] = useState(() => Date.now())
   const [id]= useState(() => night?.id ?? crypto.randomUUID())
@@ -70,29 +68,11 @@ export default function NightForm({
   const [date, setDate] = useState(initial.date)
   const [time, setTime] = useState(initial.time)
   const [location, setLocation] = useState(night?.location ?? '')
-  // What to look past locations up by: only ever what was typed, not what was picked or already there.
-  const [typed, setTyped] = useState('')
-  const [suggestions, setSuggestions] = useState<string[]>([])
+  const pastLocations = useTypeAhead(api.listLocations, player, groupId)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const locationId = useId()
   const hintId = useId()
-
-  useEffect(() => {
-    if (!typed.trim()) return
-    let current = true
-    const timer = setTimeout(() => {
-      // Suggestions are a convenience: when they cannot be had, the field works without them.
-      api.listLocations({ id: playerId, secret }, groupId, typed.trim()).then(
-        found => current && setSuggestions(found.filter(place => place !== typed.trim())),
-        () => {},
-      )
-    }, TYPING_PAUSE)
-    return () => {
-      current = false
-      clearTimeout(timer)
-    }
-  }, [api, playerId, secret, typed, groupId])
 
   const unmoved = date === initial.date && time === initial.time
   const start = night && unmoved ? new Date(night.startsAt) : new Date(`${date}T${time}`)
@@ -104,12 +84,6 @@ export default function NightForm({
   const changed = !night || !unmoved || (parsedLocation.success && parsedLocation.data !== night.location)
   const canSubmit = valid && !passed && parsedLocation.success && changed && !!groupId && !saving
   const shown = valid ? nightTime(startsAt) : null
-
-  function type(value: string) {
-    setLocation(value)
-    setTyped(value)
-    if (!value.trim()) setSuggestions([])
-  }
 
   async function submit() {
     if (!parsedLocation.success) return
@@ -142,10 +116,7 @@ export default function NightForm({
                 aria-label="Group"
                 value={groupId}
                 className={picker}
-                onChange={event => {
-                  setGroupId(event.target.value)
-                  setSuggestions([])
-                }}
+                onChange={event => setGroupId(event.target.value)}
               >
                 {groups.map(group => (
                   <option key={group.id} value={group.id}>
@@ -202,34 +173,22 @@ export default function NightForm({
             placeholder="Venue, or e.g. Jim's"
             autoComplete="off"
             aria-describedby={hintId}
-            onChange={event => type(event.target.value)}
+            onChange={event => {
+              setLocation(event.target.value)
+              pastLocations.type(event.target.value)
+            }}
             className={`${textField} shrink-0 border-control-border`}
           />
-          {suggestions.length > 0 && (
-            <ul
-              aria-label="Previous locations"
-              className="min-h-0 overflow-y-auto overscroll-contain rounded-md border border-separator bg-surface"
-            >
-              {suggestions.map(place => (
-                <li key={place} className="border-b border-separator last:border-b-0">
-                  <button
-                    type="button"
-                    className="flex min-h-touch-min w-full items-center gap-3 px-4 py-2 text-left text-body text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-                    onClick={() => {
-                      setLocation(place)
-                      setTyped('')
-                      setSuggestions([])
-                    }}
-                  >
-                    <span className="flex-none text-ink-muted">
-                      <Pin />
-                    </span>
-                    <span className="min-w-0 truncate">{place}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <Offers
+            label="Previous locations"
+            icon={<Pin />}
+            offers={pastLocations.offers}
+            className="min-h-0"
+            onPick={place => {
+              setLocation(place)
+              pastLocations.close()
+            }}
+          />
           <p id={hintId} className="text-footnote text-ink-muted">
             Don&apos;t enter a home address.
           </p>

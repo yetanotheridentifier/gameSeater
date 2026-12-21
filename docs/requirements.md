@@ -56,8 +56,9 @@ Both groups share one app, but every night belongs to a group, and only members 
 | FR-GS-1 | Any group member picks an upcoming night (soonest first) and suggests a game by name. | Yes |
 | FR-GS-2 | The suggester sets min, preferred and max players. Preferred is required; min and max are optional and default to preferred − 1 and + 1 (never below 2). | Yes |
 | FR-GS-3 | Duplicate names on the same night are blocked, matching case- and punctuation-insensitively, with a prompt to rank the existing one instead. | Yes |
-| FR-GS-4 | The suggester can edit or withdraw a suggestion until the organiser locks the night. | Yes |
+| FR-GS-4 | The suggester can edit or withdraw a suggestion until the organiser locks the night. Until then, a group admin can also withdraw any suggestion, but not edit it. | Yes |
 | FR-GS-5 | Autocomplete from BoardGameGeek, pre-filling min, max and best player counts and a thumbnail; the suggester can override them. | No |
+| FR-GS-6 | The game name is free text with type-ahead suggestions from games suggested on the group’s nights, matching case-, punctuation- and accent-insensitively. Picking one fills in the name only. | Yes |
 
 ### Responses and preferences (RP)
 
@@ -178,11 +179,12 @@ Location suggestions come from `SELECT DISTINCT location FROM nights` filtered b
 | `GET /nights/:id` | Member | Night, suggestions, attendee names, per-game rank and teacher counts |
 | `GET /nights/:id/responses` | Organiser | Full preferences, for the optimiser |
 | `POST /nights/:id/suggestions` | Member | Add a game |
-| `PATCH /suggestions/:id` | Suggester | Edit or withdraw |
+| `PATCH /suggestions/:id` | Suggester; admin to withdraw only | Edit or withdraw |
 | `PUT /nights/:id/my-response` | Member (self) | Attendance plus the full ranked list, in one transaction |
 | `GET /nights/:id/my-response` | Member (self) | Own response |
 | `POST /nights/:id/plans` | Organiser | Save a plan; optionally publish |
 | `GET /groups/:id/locations?q=` | Member | Type-ahead |
+| `GET /groups/:id/games?q=` | Member | Type-ahead for game names |
 
 The Worker validates every body with the shared Zod schemas: ranks must be 1..n with no gaps or duplicates, and every suggestion must belong to the night.
 
@@ -298,7 +300,7 @@ Each milestone is a GitHub epic with issues per FR ID, feature branches and PRs 
 1. **M0 Skeleton**: monorepo (`/app`, `/worker`, `/packages/core`), CI running tests, Pages and Wrangler deploys, security headers, Dependabot and secret scanning, an empty installable PWA.
 2. **M1 Optimiser**: core package with fixtures, property tests and HiGHS solver, including Maybe rules; a dev-only page to paste JSON and see the plan.
 3. **M2 Identity, groups and nights**: FR-ID-1 to 4, FR-GR-1 to 5, FR-GN-1 to 6, with the authorisation matrix, rate limits, Turnstile, D1 migrations and API tests.
-4. **M3 Suggestions and responses**: FR-GS-1 to 4, FR-RP-1 to 6.
+4. **M3 Suggestions and responses**: FR-GS-1 to 4, FR-GS-6, FR-RP-1 to 6.
 5. **M4 Planning and export**: FR-TP-1 to 6, wiring M1 into the UI.
 6. **M5 User testing**: a real night with each group; fix, then decide on v1.1 (BGG search, device transfer, published plans, cross-group nights).
 

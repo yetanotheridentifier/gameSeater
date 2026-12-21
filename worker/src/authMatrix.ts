@@ -29,6 +29,8 @@ export type MatrixRow = {
   method: Method
   /** The path exactly as registered with Hono, parameters included, such as `/groups/:groupId`. */
   path: string
+  /** What the request does, when one route has several rows because who may call it depends on the body. */
+  variant?: string
   /**
    * `public`: open to every caller, so every caller expects the same status. `members`: for members
    * of the group in the path, so a non-member gets 404, never 403. `self`: for the player in the path
@@ -177,13 +179,28 @@ export const matrix: readonly MatrixRow[] = [
     request: () => ({ body: { id: crypto.randomUUID(), name: 'Wingspan', preferredPlayers: 4 } }),
   },
   {
-    // Only the suggester edits or withdraws (FR-GS-4). Someone else suggested the game in the path, so
-    // every member is refused, the night's organiser and admins too; suggestions.test.ts has the
-    // suggester succeed.
+    method: 'GET',
+    path: '/groups/:groupId/games',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
+  },
+  {
+    // Only the suggester edits (FR-GS-4). Someone else suggested the game in the path, so every member
+    // is refused, the night's organiser and admins too; suggestions.test.ts has the suggester succeed.
     method: 'PATCH',
     path: '/suggestions/:suggestionId',
+    variant: 'edit',
     access: 'members',
     expect: { ...everyone(403), anonymous: 401, nonMember: 404, removedMember: 404 },
+    request: () => ({ body: { name: 'Wingspan', preferredPlayers: 4 } }),
+  },
+  {
+    // A group admin withdraws any game; the night's organiser, with no role in the group, cannot.
+    method: 'PATCH',
+    path: '/suggestions/:suggestionId',
+    variant: 'withdraw',
+    access: 'members',
+    expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 403, admin: 200, removedMember: 404 },
     request: () => ({ body: { withdraw: true } }),
   },
 ]
@@ -308,9 +325,12 @@ export function routeCoverage(
 export function matrixProblems(rows: readonly MatrixRow[]): string[] {
   const problems: string[] = []
   const seen = new Set<string>()
+  const variantRoutes = new Set(rows.filter(row => row.variant).map(row => key(row.method, row.path)))
   for (const row of rows) {
-    const name = key(row.method, row.path)
+    const route = key(row.method, row.path)
+    const name = row.variant ? `${route} (${row.variant})` : route
     if (seen.has(name)) problems.push(`${name} has more than one row`)
+    if (!row.variant && variantRoutes.has(route)) problems.push(`${route} has rows with and without a variant`)
     seen.add(name)
     if (row.access === 'public' && new Set(Object.values(row.expect)).size > 1) {
       problems.push(`${name} is public but expects different statuses by caller`)

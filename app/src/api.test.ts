@@ -217,10 +217,15 @@ describe('the night calls', () => {
     calls.forEach(expectSecretOnlyInItsHeader)
   })
 
-  it('ask for locations with what was typed encoded in the query', async () => {
+  it('ask for locations and game names with what was typed encoded in the query', async () => {
     const { calls, api } = recorder(200, ['Dice & Co'])
     expect(await api.listLocations(me, groupId, 'Dice &')).toEqual(['Dice & Co'])
-    expect(calls[0]?.url).toBe(`${BASE}/groups/${groupId}/locations?q=Dice%20%26`)
+    expect(await api.listGameNames(me, groupId, 'Dice &')).toEqual(['Dice & Co'])
+    expect(calls.map(({ url }) => url.slice(BASE.length))).toEqual([
+      `/groups/${groupId}/locations?q=Dice%20%26`,
+      `/groups/${groupId}/games?q=Dice%20%26`,
+    ])
+    calls.forEach(expectSecretOnlyInItsHeader)
   })
 })
 

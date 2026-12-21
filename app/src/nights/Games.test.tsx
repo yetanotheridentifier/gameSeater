@@ -63,6 +63,7 @@ function fakeApi(shown: Night) {
     cancelNight: vi.fn<NightsApi['cancelNight']>(async () => shown),
     deleteNight: vi.fn<NightsApi['deleteNight']>(async () => undefined),
     listLocations: vi.fn<NightsApi['listLocations']>(async () => []),
+    listGameNames: vi.fn<NightsApi['listGameNames']>(async () => []),
     suggestGame: vi.fn<NightsApi['suggestGame']>(async () => shown),
     editGame: vi.fn<NightsApi['editGame']>(async () => shown),
     withdrawGame: vi.fn<NightsApi['withdrawGame']>(async () => shown),
@@ -232,6 +233,102 @@ describe('Suggest (S8)', () => {
     expect(fireEvent.keyDown(nameField(), { key: 'Enter' })).toBe(false)
     expect(document.activeElement).not.toBe(nameField())
     expect(api.suggestGame).not.toHaveBeenCalled()
+  })
+})
+
+describe('names suggested before (S8)', () => {
+  const offers = () => screen.queryByRole('list', { name: 'Previous games' })
+
+  it('offers them as the name is typed, and a pick fills the name but not the counts', async () => {
+    const api = await openSuggest()
+    api.listGameNames.mockResolvedValue(['Café', 'Café International'])
+    expect(offers()).toBeNull()
+    press('More best')
+    typeName(' cafe')
+    const list = await screen.findByRole('list', { name: 'Previous games' })
+    expect(api.listGameNames).toHaveBeenLastCalledWith(credentials, night([]).groupId, 'cafe')
+    fireEvent.click(within(list).getByRole('button', { name: 'Café' }))
+    expect(nameField().value).toBe('Café')
+    expect(offers()).toBeNull()
+    expect(counts()).toEqual(['4auto', '5', '6auto'])
+    // What was picked is not looked up again.
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(api.listGameNames).toHaveBeenCalledOnce()
+    fireEvent.click(button('Add'))
+    await waitFor(() => expect(api.suggestGame.mock.calls[0]?.[2]).toMatchObject({ name: 'Café', preferredPlayers: 5 }))
+  })
+
+  it('leads from a name already on the night to its prompt, with nothing else offered', async () => {
+    const api = await openSuggest()
+    api.listGameNames.mockResolvedValue(['Brass: Birmingham', 'Brass: Lancashire'])
+    typeName('bras')
+    fireEvent.click(await screen.findByRole('button', { name: 'Brass: Birmingham' }))
+    expect(screen.getByText(/is already suggested\./)).toBeTruthy()
+
+    typeName('brass')
+    await screen.findByRole('list', { name: 'Previous games' })
+    typeName('brass birmingham')
+    expect(screen.getByText(/is already suggested\./)).toBeTruthy()
+    expect(offers()).toBeNull()
+  })
+
+  it('puts the names away with the keyboard, to show the player counts', async () => {
+    const api = await openSuggest()
+    api.listGameNames.mockResolvedValue(['Heat: Pedal to the Metal'])
+    typeName('Heat')
+    await screen.findByRole('list', { name: 'Previous games' })
+    fireEvent.keyDown(nameField(), { key: 'Enter' })
+    expect(offers()).toBeNull()
+    expect(nameField().value).toBe('Heat')
+  })
+
+  it('takes any name when they cannot be had', async () => {
+    const api = await openSuggest()
+    api.listGameNames.mockRejectedValue(new TypeError('offline'))
+    typeName('Heat')
+    await waitFor(() => expect(api.listGameNames).toHaveBeenCalled())
+    expect(offers()).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(button('Add').disabled).toBe(false)
+  })
+})
+
+describe('a group admin and other players’ games', () => {
+  const admin = { canDelete: true }
+
+  it('can withdraw one after being asked, with nothing to edit', async () => {
+    const api = await open(night([brass, cascadia], admin))
+    api.withdrawGame.mockResolvedValue(night([cascadia], admin))
+    const rows = screen.getAllByRole('listitem')
+    expect(rows.map(row => within(row).getAllByRole('button').map(({ ariaLabel }) => ariaLabel))).toEqual([
+      ['Withdraw Brass: Birmingham'],
+      ['Edit Cascadia, 2–4 players'],
+    ])
+    press('Withdraw Brass: Birmingham')
+    let confirm = screen.getByRole('dialog', { name: 'Withdraw Brass: Birmingham?' })
+    expect(within(confirm).getByText('Rankings for it are removed.')).toBeTruthy()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.withdrawGame).not.toHaveBeenCalled()
+
+    press('Withdraw Brass: Birmingham')
+    confirm = screen.getByRole('dialog', { name: 'Withdraw Brass: Birmingham?' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Withdraw' }))
+    expect(await screen.findByText('Games · 1')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.withdrawGame).toHaveBeenCalledWith(credentials, brass.id)
+  })
+
+  it('is offered nothing once the night takes no more games', async () => {
+    await open(night([brass], { ...admin, status: 'locked', canSuggest: false }))
+    expect(within(screen.getByRole('listitem')).queryByRole('button')).toBeNull()
+  })
+
+  it('is not offered to a night’s organiser who is no admin', async () => {
+    await open(night([brass], { canEdit: true }))
+    expect(within(screen.getByRole('listitem')).queryByRole('button')).toBeNull()
   })
 })
 

@@ -1,4 +1,4 @@
-import { API_LIMITS, type NightDetail, type Suggestion } from '@gameseater/core'
+import { API_LIMITS, nameKey, type NightDetail, type Suggestion } from '@gameseater/core'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   createGroup,
@@ -246,15 +246,47 @@ describe('PATCH /suggestions/:suggestionId', () => {
     expect((await suggest(sam, { ...game('Heat'), id })).status).toBe(409)
   })
 
-  it('refuses every other member, the organiser and admins included, and changes nothing (FR-GS-4)', async () => {
+  it('refuses to let anyone else edit, or the organiser withdraw, and changes nothing (FR-GS-4)', async () => {
     const organised = await createNight(worker.fetch, dan, group.groupId)
     const theirs = await createSuggestion(worker.fetch, sam, organised, 'Cascadia')
     // `dan` organises the night; `group.admin` is an admin; neither suggested the game.
-    for (const player of [dan, group.admin]) {
-      expect((await change(player, theirs, edited('Mine now'))).status).toBe(403)
-      expect((await change(player, theirs, { withdraw: true })).status).toBe(403)
-    }
+    expect((await change(dan, theirs, edited('Mine now'))).status).toBe(403)
+    expect((await change(dan, theirs, { withdraw: true })).status).toBe(403)
+    expect((await change(group.admin, theirs, edited('Mine now'))).status).toBe(403)
     expect((await see(sam, organised)).suggestions).toMatchObject([{ name: 'Cascadia', preferredPlayers: 4 }])
+  })
+
+  it("lets a group admin withdraw anyone's game, again without effect, but still not edit it", async () => {
+    for (let i = 0; i < 2; i++) {
+      const response = await change(group.admin, id, { withdraw: true })
+      expect(response.status).toBe(200)
+      expect(((await response.json()) as NightDetail).suggestions).toEqual([])
+    }
+    expect((await change(group.admin, id, edited('Heat'))).status).toBe(404)
+    // The same soft delete: the row stays and its name is free.
+    const row = await (await db()).prepare('SELECT withdrawn_at FROM suggestions WHERE id = ?').bind(id).first()
+    expect(row?.withdrawn_at).toEqual(expect.any(String))
+    expect((await suggest(sam, game('Heat'))).status).toBe(201)
+  })
+
+  it('lets a group admin withdraw the game of a suggester who has left', async () => {
+    await send(worker.fetch, 'POST', `/groups/${group.groupId}/leave`, sam)
+    expect((await change(group.admin, id, { withdraw: true })).status).toBe(200)
+    expect((await see(dan)).suggestions).toEqual([])
+  })
+
+  it('gives nothing to an admin of another group, or to someone who is no longer an admin', async () => {
+    const other = await createGroup(worker, 'Strangers')
+    expect((await change(other.admin, id, { withdraw: true })).status).toBe(404)
+    await join(worker.fetch, other.admin, group.groupId, group.joinCode)
+    expect((await change(other.admin, id, { withdraw: true })).status).toBe(403)
+
+    // Made admin, `dan` leaves and comes back as a member: the role is read afresh for every request.
+    await send(worker.fetch, 'PATCH', `/groups/${group.groupId}`, group.admin, { makeAdmin: dan.id })
+    await send(worker.fetch, 'POST', `/groups/${group.groupId}/leave`, dan)
+    await join(worker.fetch, dan, group.groupId, group.joinCode)
+    expect((await change(dan, id, { withdraw: true })).status).toBe(403)
+    expect(await names()).toEqual(['Heat'])
   })
 
   it('answers the same 404 for an unknown suggestion, a malformed ID, another group’s and a suggester who left', async () => {
@@ -275,6 +307,8 @@ describe('PATCH /suggestions/:suggestionId', () => {
       const response = await change(sam, id, body)
       expect([response.status, await errorOf(response)]).toEqual([409, 'night-closed'])
     }
+    expect((await change(group.admin, id, { withdraw: true })).status).toBe(409)
+    expect((await change(group.admin, id, edited('Heat 2'))).status).toBe(403)
     expect((await see(sam)).suggestions).toMatchObject([{ name: 'Heat', canEdit: false }])
   })
 
@@ -282,6 +316,76 @@ describe('PATCH /suggestions/:suggestionId', () => {
     for (const body of [{}, { withdraw: false }, { ...edited('Heat'), withdraw: true }]) {
       expect((await change(sam, id, body)).status).toBe(400)
     }
+  })
+})
+
+describe('GET /groups/:groupId/games', () => {
+  const ask = (query: string, player = sam) =>
+    send(worker.fetch, 'GET', `/groups/${group.groupId}/games${query}`, player)
+  const offered = async (query = '') => (await (await ask(query)).json()) as string[]
+
+  /** A game on a night, suggested on a day of December 2026, straight into D1. */
+  async function insertGame(name: string, day: number, night = nightId) {
+    await (await db())
+      .prepare(
+        `INSERT INTO suggestions (id, night_id, name, name_key, preferred_players, suggested_by, created_at)
+         VALUES (?, ?, ?, ?, 4, ?, ?)`,
+      )
+      .bind(crypto.randomUUID(), night, name, nameKey(name), group.admin.id, new Date(Date.UTC(2026, 11, day)).toISOString())
+      .run()
+  }
+
+  it("offers names from all the group's nights that start with what is typed, most recently suggested first", async () => {
+    const cancelled = await createNight(worker.fetch, group.admin, group.groupId)
+    await insertGame('Brass: Birmingham', 1)
+    await insertGame('Heat', 2)
+    await insertGame('Brass: Lancashire', 3, cancelled)
+    await send(worker.fetch, 'PATCH', `/nights/${cancelled}`, group.admin, { cancel: true })
+    expect(await offered('?q=bra')).toEqual(['Brass: Lancashire', 'Brass: Birmingham'])
+    expect(await offered('?q=BRASS%20b')).toEqual(['Brass: Birmingham'])
+    expect(await offered('?q=Birmingham')).toEqual([])
+    expect(await offered()).toEqual(['Brass: Lancashire', 'Heat', 'Brass: Birmingham'])
+  })
+
+  it('ignores accents, and offers each name once, as it was last spelled', async () => {
+    const other = await createNight(worker.fetch, group.admin, group.groupId)
+    await insertGame('7 WONDERS', 1)
+    await insertGame('7 Wonders', 2, other)
+    await insertGame('Caf\u00e9', 3)
+    expect(await offered('?q=cafe')).toEqual(['Café'])
+    expect(await offered('?q=CAF%C3%89')).toEqual(['Café'])
+    expect(await offered('?q=7w')).toEqual(['7 Wonders'])
+  })
+
+  it("never offers another group's names, even to someone in both groups", async () => {
+    const other = await createGroup(worker, 'Strangers')
+    const theirNight = await createNight(worker.fetch, other.admin, other.groupId)
+    await createSuggestion(worker.fetch, other.admin, theirNight, 'Secret Hitler')
+    await createSuggestion(worker.fetch, dan, nightId, 'Secrets')
+    await join(worker.fetch, sam, other.groupId, other.joinCode)
+    expect(await offered('?q=secret')).toEqual(['Secrets'])
+  })
+
+  it('leaves out withdrawn games, but not a live one of the same name', async () => {
+    const id = await createSuggestion(worker.fetch, sam, nightId, 'Haet')
+    const heat = await createSuggestion(worker.fetch, sam, nightId, 'Heat')
+    await change(sam, id, { withdraw: true })
+    await change(sam, heat, { withdraw: true })
+    expect(await offered('?q=h')).toEqual([])
+    await createSuggestion(worker.fetch, dan, nightId, 'HEAT')
+    expect(await offered('?q=h')).toEqual(['HEAT'])
+  })
+
+  it('reads wildcards as themselves and offers at most 10', async () => {
+    await fill(11)
+    expect(await offered('?q=%25')).toEqual([])
+    expect(await offered('?q=G_me')).toEqual([])
+    expect(await offered('?q=game')).toHaveLength(10)
+  })
+
+  it('refuses a query over 200 characters, or any other parameter', async () => {
+    expect((await ask(`?q=${'x'.repeat(201)}`)).status).toBe(400)
+    expect((await ask('?limit=500')).status).toBe(400)
   })
 })
 

@@ -39,6 +39,7 @@ function fakeApi() {
     cancelNight: vi.fn(async () => night),
     deleteNight: vi.fn(async () => undefined),
     listLocations: vi.fn(async () => [] as string[]),
+    listGameNames: vi.fn(async () => [] as string[]),
     suggestGame: vi.fn(async () => night),
     editGame: vi.fn(async () => night),
     withdrawGame: vi.fn(async () => night),

@@ -138,7 +138,8 @@ and removed member. The type requires a status for every caller, so a row cannot
   (`inspectRoutes` from `hono/dev`) and fails naming any method and path with no row, and any row
   whose route does not exist. Only middleware registered with `use` is skipped; a route registered
   with `all` is always reported, because no row can cover every method. The same file checks the
-  rows themselves: no route has two rows, a `public` row expects the same status from every caller,
+  rows themselves: no route has two rows unless each names its own `variant` (what the request does,
+  where who may call it depends on the body), a `public` row expects the same status from every caller,
   a `members` row gives a non-member 404, never 403, and a `self` or `player` row gives an anonymous
   caller 401. Tests on small fixture apps pin each of
   these checks.
@@ -184,12 +185,15 @@ current join code and an unused creation code of its own:
 | `PATCH /nights/:nightId` (edit) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `DELETE /nights/:nightId` | members | 401 | 404 | 403 | 403 | 204 | 404 |
 | `POST /nights/:nightId/suggestions` | members | 401 | 404 | 201 | 201 | 201 | 404 |
-| `PATCH /suggestions/:suggestionId` (someone else's game) | members | 401 | 404 | 403 | 403 | 403 | 404 |
+| `GET /groups/:groupId/games` | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `PATCH /suggestions/:suggestionId` (edit someone else's game) | members | 401 | 404 | 403 | 403 | 403 | 404 |
+| `PATCH /suggestions/:suggestionId` (withdraw someone else's game) | members | 401 | 404 | 403 | 403 | 200 | 404 |
 
 A member who is not an admin gets 403 from `PATCH /groups/:groupId`, and from changing a night they
 do not manage: they can already see the group and the night, so 403 reveals nothing. Likewise only the
-player who suggested a game can edit or withdraw it (FR-GS-4): the night's organiser and the group's
-admins get 403 as any other member does. `GET /nights`
+player who suggested a game can edit it, and only they or a group admin can withdraw it (FR-GS-4): any
+other member, the night's organiser included, gets 403. The caller's role is read from the database for
+every request. A withdrawal does not record who made it. `GET /nights`
 names no group, so it has no 404: it lists only the nights of groups the caller is in now, which is an
 empty list for a non-member.
 
@@ -201,7 +205,8 @@ member's old code after rotation are all refused; the 11th code check a minute f
 `worker/src/nights.test.ts` checks that one group's nights and locations never reach another group's
 members, in the lists, by ID or as suggestions. `worker/src/suggestions.test.ts` covers the suggester,
 who can change their game, and a suggester who has left the group, another group's game and an unknown
-one, which all get 404.
+one, which all get 404. It also checks that being an admin of another group, or having once been an admin
+of this one, gives no right to withdraw, and that one group's game names are never offered in another.
 
 ## Nights and retention
 
@@ -214,7 +219,8 @@ game's name has the same cap and also allows currency signs and `+ = ° ™ ® �
 control characters or emoji.
 
 A withdrawn game's row is kept until its night goes (`architecture.md`, Game suggestions). The API never
-returns it, and answers 404 for it to everyone but its suggester.
+returns it, and answers 404 for it to everyone but its suggester and the group's admins, whose repeated
+withdrawal answers with the night.
 
 Nights, and every row that refers to them, are deleted 3 months after they start, whether or not they
 were cancelled, by a daily scheduled run (`operations.md`, Purging old nights). A group admin can

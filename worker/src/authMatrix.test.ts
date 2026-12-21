@@ -19,9 +19,16 @@ describe('authorisation matrix', () => {
     await server.close()
   })
 
-  const cases = matrix.flatMap(row => CALLERS.map(caller => ({ row, caller, status: row.expect[caller] })))
+  const cases = matrix.flatMap(row =>
+    CALLERS.map(caller => ({
+      row,
+      caller,
+      status: row.expect[caller],
+      name: `${row.method} ${row.path}${row.variant ? ` (${row.variant})` : ''}`,
+    })),
+  )
 
-  it.each(cases)('$row.method $row.path as $caller gives $status', async ({ row, caller, status }) => {
+  it.each(cases)('$name as $caller gives $status', async ({ row, caller, status }) => {
     const identity = await callerSetups[caller]({
       fetch: server.fetch,
       harness: server.harness,
