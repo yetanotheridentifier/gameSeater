@@ -1,36 +1,33 @@
-import { playerRange, type NightDetail as Night, type Suggestion } from '@gameseater/core'
+import type { NightDetail as Night, Suggestion } from '@gameseater/core'
 import { useState } from 'react'
 import { ApiError } from '../api.ts'
 import { ActionSheet } from '../dialogs.tsx'
-import { ChevronRight, Dice, Trash } from '../icons.tsx'
+import { ChevronRight, Dice, GraduationCap, Trash, Warning } from '../icons.tsx'
 import type { StoredPlayer } from '../player.ts'
 import StateMessage from '../states/StateMessage.tsx'
 import { footerAction, iconButton, listRow, sheetAction } from '../ui.ts'
 import { useConfirm } from '../useConfirm.ts'
 import GameForm from './GameForm.tsx'
 import type { NightsApi } from './Nights.tsx'
+import { playersText } from './nightText.ts'
 
 type Props = {
   night: Night
   player: StoredPlayer
   api: Pick<NightsApi, 'getNight' | 'listGameNames' | 'suggestGame' | 'editGame' | 'withdrawGame'>
   onChanged: (night: Night) => void
+  /** "Rank it instead", for a game that is already suggested. */
+  onRankGame: (gameId: string) => void
 }
 
 /** The night's games (S6), and the sheets that suggest, edit and withdraw one (S8). */
-export default function Games({ night, player, api, onChanged }: Props) {
+export default function Games({ night, player, api, onChanged, onRankGame }: Props) {
   const { id, secret } = player
   /** What is open: a new game, or one to edit (the player's own) or withdraw (someone else's). */
   const [form, setForm] = useState<'new' | Suggestion | null>(null)
-  const [foundId, setFoundId] = useState<string | null>(null)
   const games = night.suggestions
   // Whoever can delete the night is a group admin, who may withdraw any game while the night takes them.
   const canRemove = night.canDelete && night.canSuggest
-
-  function openForm(what: 'new' | Suggestion) {
-    setFoundId(null)
-    setForm(what)
-  }
 
   /** Saves a change and shows the night it leaves. A refusal means the night moved on, so shows that. */
   async function change(save: () => Promise<Night>) {
@@ -51,10 +48,7 @@ export default function Games({ night, player, api, onChanged }: Props) {
     player,
     api,
     onCancel: () => setForm(null),
-    onShowGame: (gameId: string) => {
-      setForm(null)
-      setFoundId(gameId)
-    },
+    onRankGame,
   }
 
   return (
@@ -67,7 +61,7 @@ export default function Games({ night, player, api, onChanged }: Props) {
               <button
                 type="button"
                 className="flex min-h-touch-min items-center px-2 text-callout text-accent focus-visible:outline-2 focus-visible:outline-focus"
-                onClick={() => openForm('new')}
+                onClick={() => setForm('new')}
               >
                 Suggest
               </button>
@@ -78,13 +72,8 @@ export default function Games({ night, player, api, onChanged }: Props) {
             className={`mb-4 min-h-0 overflow-y-auto overscroll-contain rounded-md bg-surface ${night.canSuggest ? '' : 'mt-2'}`}
           >
             {games.map(game => (
-              <li
-                key={game.id}
-                ref={game.id === foundId ? showRow : undefined}
-                tabIndex={-1}
-                className={`border-b border-separator last:border-b-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${game.id === foundId ? 'bg-highlight' : ''}`}
-              >
-                <GameRow game={game} canRemove={canRemove} onOpen={() => openForm(game)} />
+              <li key={game.id} className="border-b border-separator last:border-b-0">
+                <GameRow game={game} canRemove={canRemove} onOpen={() => setForm(game)} />
               </li>
             ))}
           </ul>
@@ -95,7 +84,7 @@ export default function Games({ night, player, api, onChanged }: Props) {
           title="No games yet"
           text="Suggest the first one."
           action="Suggest a game"
-          onAction={() => openForm('new')}
+          onAction={() => setForm('new')}
         />
       ) : (
         <p className="m-auto text-body text-ink-muted">No games were suggested.</p>
@@ -125,24 +114,31 @@ export default function Games({ night, player, api, onChanged }: Props) {
   )
 }
 
-/** Brings the row the duplicate prompt led to into view, and to a screen reader's attention. */
-function showRow(row: HTMLLIElement | null) {
-  row?.scrollIntoView({ block: 'center' })
-  row?.focus({ preventScroll: true })
-}
-
 /**
- * A game and how many it takes. The player's own open to edit. Someone else's does not, but a group
- * admin gets a button that withdraws it.
+ * A game, how many it takes, and how many ranked it and can teach it (FR-RP-6). The player's own open to
+ * edit. Someone else's does not, but a group admin gets a button that withdraws it.
  */
 function GameRow({ game, canRemove, onOpen }: { game: Suggestion; canRemove: boolean; onOpen: () => void }) {
-  const { min, max } = playerRange(game)
-  const players = `${min === max ? min : `${min}–${max}`} players`
+  const players = playersText(game)
   const text = (
-    <span className="min-w-0 flex-1">
-      <span className="block text-body wrap-anywhere">{game.name}</span>
-      <span className="block text-footnote text-ink-muted">{players}</span>
-    </span>
+    <>
+      <span className="min-w-0 flex-1">
+        <span className="block text-body wrap-anywhere">{game.name}</span>
+        <span className="block text-footnote text-ink-muted">{`Ranked by ${game.rankedBy} · ${players}`}</span>
+      </span>
+      {game.teachers > 0 ? (
+        <span className="flex flex-none items-center gap-1 text-footnote text-ink-muted">
+          <GraduationCap />
+          {game.teachers}
+          <span className="sr-only"> can teach</span>
+        </span>
+      ) : (
+        <span className="flex flex-none items-center gap-1 text-footnote text-warning">
+          <Warning size={18} />
+          No teacher
+        </span>
+      )}
+    </>
   )
   if (!game.canEdit) {
     return (
@@ -156,8 +152,14 @@ function GameRow({ game, canRemove, onOpen }: { game: Suggestion; canRemove: boo
       </div>
     )
   }
+  const teachers = game.teachers > 0 ? `${game.teachers} can teach` : 'no teacher'
   return (
-    <button type="button" aria-label={`Edit ${game.name}, ${players}`} className={`${listRow} text-ink`} onClick={onOpen}>
+    <button
+      type="button"
+      aria-label={`Edit ${game.name}, ranked by ${game.rankedBy}, ${players}, ${teachers}`}
+      className={`${listRow} text-ink`}
+      onClick={onOpen}
+    >
       {text}
       <ChevronRight className="flex-none text-control-border" />
     </button>

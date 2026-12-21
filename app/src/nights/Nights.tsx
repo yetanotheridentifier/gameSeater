@@ -4,6 +4,7 @@ import type { Api } from '../api.ts'
 import { Ban, Calendar } from '../icons.tsx'
 import type { StoredPlayer } from '../player.ts'
 import { primaryButton, toast } from '../ui.ts'
+import { ReplyChip } from './Attendance.tsx'
 import NightDetail from './NightDetail.tsx'
 import NightForm from './NightForm.tsx'
 
@@ -21,6 +22,8 @@ export type NightsApi = Pick<
   | 'suggestGame'
   | 'editGame'
   | 'withdrawGame'
+  | 'getMyResponse'
+  | 'saveMyResponse'
 >
 
 type Props = {
@@ -84,7 +87,7 @@ export default function Nights({ player, api, openNightId }: Props) {
           <ul className="mb-4 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-md bg-surface">
             {nights.map(night => (
               <li key={night.id} className="border-b border-separator last:border-b-0">
-                <NightRow night={night} onOpen={() => setOpen(night.id)} />
+                <NightRow night={night} upcoming={which === 'upcoming'} onOpen={() => setOpen(night.id)} />
               </li>
             ))}
           </ul>
@@ -144,7 +147,8 @@ function Segment({ label, selected, onSelect }: { label: string; selected: boole
   )
 }
 
-function NightRow({ night, onOpen }: { night: NightSummary; onOpen: () => void }) {
+/** A night, with the player's own reply, or Reply where they can still give one. */
+function NightRow({ night, upcoming, onOpen }: { night: NightSummary; upcoming: boolean; onOpen: () => void }) {
   const { weekday, day, month, time } = nightTime(night.startsAt)
   return (
     <button
@@ -163,11 +167,15 @@ function NightRow({ night, onOpen }: { night: NightSummary; onOpen: () => void }
           {time} · {night.location}
         </span>
       </span>
-      {night.status === 'cancelled' && (
+      {night.status === 'cancelled' ? (
         <span className="inline-flex items-center gap-1 rounded-sm border border-warning px-2 py-0.5 text-footnote font-semibold text-warning">
           <Ban size={14} />
           Cancelled
         </span>
+      ) : night.myAttendance ? (
+        <ReplyChip reply={night.myAttendance} />
+      ) : (
+        upcoming && night.status === 'open' && <span className="text-footnote font-semibold text-accent">Reply</span>
       )}
     </button>
   )

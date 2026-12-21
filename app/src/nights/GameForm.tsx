@@ -29,8 +29,8 @@ type Props = {
   player: StoredPlayer
   api: Pick<NightsApi, 'listGameNames'>
   onCancel: () => void
-  /** "Rank it instead": leads to the game already there. */
-  onShowGame: (gameId: string) => void
+  /** "Rank it instead": leads to My response, with the game already there ready to rank. */
+  onRankGame: (gameId: string) => void
   /** Saves the game. Every attempt carries the same ID, so a retry makes no second one. */
   onSubmit: (game: CreateSuggestionBody) => Promise<void>
   /** What sits at the foot of the sheet, such as Withdraw suggestion. */
@@ -50,7 +50,7 @@ export default function GameForm({
   player,
   api,
   onCancel,
-  onShowGame,
+  onRankGame,
   onSubmit,
   children,
 }: Props) {
@@ -150,7 +150,7 @@ export default function GameForm({
               <button
                 type="button"
                 className="flex min-h-touch-min items-center justify-center rounded-md border border-accent text-headline text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                onClick={() => onShowGame(existing.id)}
+                onClick={() => onRankGame(existing.id)}
               >
                 Rank it instead
               </button>

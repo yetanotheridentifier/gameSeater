@@ -316,7 +316,7 @@ describe('a group admin and other players’ games', () => {
     const rows = screen.getAllByRole('listitem')
     expect(rows.map(row => within(row).getAllByRole('button').map(({ ariaLabel }) => ariaLabel))).toEqual([
       ['Withdraw Brass: Birmingham'],
-      ['Edit Cascadia, 2–4 players'],
+      ['Edit Cascadia, ranked by 0, 2–4 players, no teacher'],
     ])
     press('Withdraw Brass: Birmingham')
     let confirm = screen.getByRole('dialog', { name: 'Withdraw Brass: Birmingham?' })
@@ -349,7 +349,7 @@ describe('a group admin and other players’ games', () => {
 describe('Edit game (S8)', () => {
   async function openEdit(shown = night([brass, cascadia])) {
     const api = await open(shown)
-    press('Edit Cascadia, 2–4 players')
+    press('Edit Cascadia, ranked by 0, 2–4 players, no teacher')
     screen.getByRole('dialog', { name: 'Edit game' })
     return api
   }
@@ -365,7 +365,7 @@ describe('Edit game (S8)', () => {
     typeName('Cascadia Junior')
     press('More max')
     fireEvent.click(button('Save'))
-    expect(await screen.findByText('2–5 players')).toBeTruthy()
+    expect(await screen.findByText('Ranked by 0 · 2–5 players')).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(api.editGame).toHaveBeenCalledWith(credentials, cascadia.id, {
       name: 'Cascadia Junior',

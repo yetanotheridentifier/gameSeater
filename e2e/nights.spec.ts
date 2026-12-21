@@ -1,90 +1,17 @@
-import type { Locator, Page, Request } from '@playwright/test'
+import type { Locator } from '@playwright/test'
 import { APP_URL } from '../playwright.config.ts'
+import { fakeWorker, GROUP_ID, NIGHT_ID } from './fakeWorker.ts'
 import { expect, test } from './fixtures.ts'
 
 /**
  * Nights (S5, S6, S7, S16) in the production build under the production headers, so the CSP guard
- * covers them. Requests to the Worker are answered here; what the Worker does with them is tested in
- * worker/src/nights.test.ts.
+ * covers them. The Worker's answers come from fakeWorker.ts.
  */
 
 test.use({ timezoneId: 'Europe/London' })
 
-const cors = {
-  'Access-Control-Allow-Origin': APP_URL,
-  'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE',
-  'Access-Control-Allow-Headers': 'Content-Type,X-Player-Id,X-Player-Secret,X-Turnstile-Token',
-  Vary: 'Origin',
-}
-const json = (status: number, body: unknown) => ({
-  status,
-  headers: { ...cors, 'Content-Type': 'application/json' },
-  body: JSON.stringify(body),
-})
-
-const player = {
-  id: '00000000-0000-4000-8000-000000000001',
-  secret: '5eed0000000000000000000000000001',
-  displayName: 'Jim B',
-  registered: true,
-}
-const GROUP_ID = '00000000-0000-4000-8000-000000000101'
-const NIGHT_ID = '00000000-0000-4000-8000-000000000201'
-
-/** Answers the API with one group and whatever nights the page has created, and records requests. */
-async function fakeWorker(page: Page): Promise<Request[]> {
-  const requests: Request[] = []
-  const nights = new Map<string, Record<string, unknown>>()
-  const games = new Map<string, Record<string, unknown>>()
-  await page.addInitScript(stored => localStorage.setItem('gameseater.player', stored), JSON.stringify(player))
-  await page.route('https://*.workers.dev/**', async route => {
-    const request = route.request()
-    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
-    requests.push(request)
-    const { pathname } = new URL(request.url())
-    if (pathname === '/groups') {
-      return route.fulfill(json(200, [{ id: GROUP_ID, name: 'Thursday Games', memberCount: 9, role: 'admin' }]))
-    }
-    if (pathname === `/groups/${GROUP_ID}/locations`) return route.fulfill(json(200, ['The Dice Box', 'The Cardboard Café']))
-    // Games from the group's earlier nights, so not any this page has added.
-    if (pathname === `/groups/${GROUP_ID}/games`) {
-      return route.fulfill(json(200, ['Café International', ...Array.from({ length: 9 }, (_, i) => `Cafe ${i + 1}`)]))
-    }
-    const detail = (id: string) => {
-      const open = nights.get(id)!.status === 'open'
-      return { ...nights.get(id), suggestions: [...games.values()], canSuggest: open, canEdit: open, canDelete: true }
-    }
-    if (pathname === `/groups/${GROUP_ID}/nights`) {
-      const { id, startsAt, location } = request.postDataJSON() as Record<string, string>
-      nights.set(id!, { id, startsAt, location, groupId: GROUP_ID, groupName: 'Thursday Games', status: 'open' })
-      return route.fulfill(json(201, detail(id!)))
-    }
-    if (pathname === '/nights') return route.fulfill(json(200, [...nights.values()]))
-    // One night's games are enough here, so they are kept apart from it.
-    if (pathname.startsWith('/suggestions/')) {
-      const id = pathname.replace('/suggestions/', '')
-      const change = request.postDataJSON() as Record<string, unknown>
-      if (change.withdraw) games.delete(id)
-      else games.set(id, { ...games.get(id), ...change })
-      return route.fulfill(json(200, detail([...nights.keys()][0]!)))
-    }
-    const id = pathname.split('/')[2]!
-    const night = nights.get(id)
-    if (!night) return route.fulfill(json(404, { error: 'not-found' }))
-    if (pathname.endsWith('/suggestions')) {
-      // A name that starts "Theirs" stands in for a game someone else suggested.
-      const game = request.postDataJSON() as { id: string; name: string }
-      games.set(game.id, { ...game, canEdit: !game.name.startsWith('Theirs') })
-      return route.fulfill(json(201, detail(id)))
-    }
-    if (request.method() === 'PATCH') nights.set(id, { ...night, status: 'cancelled' })
-    return route.fulfill(json(200, detail(id)))
-  })
-  return requests
-}
-
 test('a member plans a night with a suggested location, then cancels it', async ({ page }) => {
-  const requests = await fakeWorker(page)
+  const { requests } = await fakeWorker(page)
   await page.goto('/')
   await expect(page.getByText('No nights planned yet.')).toBeVisible()
   await page.getByRole('button', { name: 'New night' }).click()
@@ -116,7 +43,7 @@ test.describe('on a small phone', () => {
 
   const box = async (locator: Locator) => (await locator.boundingBox())!
 
-  test('a member suggests a game, is led to it when it is typed again, edits it and withdraws it', async ({ page }) => {
+  test('a member suggests a game, is led to rank it when it is typed again, edits it and withdraws it',async ({ page }) => {
     await fakeWorker(page)
     await page.goto('/')
     await page.getByRole('button', { name: 'New night' }).click()
@@ -132,7 +59,7 @@ test.describe('on a small phone', () => {
     await expect(add).toBeVisible()
     await add.click()
     await expect(page.getByText('Games · 1')).toBeVisible()
-    await expect(page.getByText('4–6 players')).toBeVisible()
+    await expect(page.getByText('Ranked by 0 · 4–6 players')).toBeVisible()
 
     // Enough games that the list scrolls and the first is out of sight.
     for (let i = 1; i <= 8; i++) {
@@ -152,8 +79,11 @@ test.describe('on a small phone', () => {
     const { y, height } = await box(rank)
     expect(y + height, 'the prompt is above the keyboard').toBeLessThanOrEqual(viewport.height - KEYBOARD)
     await rank.click()
-    await expect(first).toBeInViewport({ ratio: 1 })
-    await expect(first).toBeFocused()
+    await expect(page.getByRole('heading', { name: 'My response' })).toBeVisible()
+    const toRank = page.getByRole('button', { name: 'Rank Brass: Birmingham' })
+    await expect(toRank).toBeInViewport({ ratio: 1 })
+    await expect(toRank).toBeFocused()
+    await page.getByRole('button', { name: 'Back' }).click()
 
     await page.getByRole('button', { name: /^Edit Brass: Birmingham/ }).click()
     const withdraw = page.getByRole('button', { name: 'Withdraw suggestion' })
@@ -185,7 +115,7 @@ test.describe('on a small phone', () => {
     await expect(name).toHaveValue('Café International')
     await expect(offers).toHaveCount(0)
     await page.getByRole('button', { name: 'Add' }).click()
-    await expect(page.getByRole('button', { name: 'Edit Café International, 3–5 players' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Edit Café International, .*3–5 players/ })).toBeVisible()
 
     await page.getByRole('button', { name: 'Suggest', exact: true }).click()
     await name.fill('Theirs')

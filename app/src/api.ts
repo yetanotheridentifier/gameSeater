@@ -9,6 +9,7 @@ import {
   groupWithCodeSchema,
   invitePreviewSchema,
   locationListSchema,
+  myResponseSchema,
   nightDetailSchema,
   nightListSchema,
   playerViewSchema,
@@ -19,6 +20,7 @@ import {
   type InviteBody,
   type NightList,
   type PlayerView,
+  type SaveResponseBody,
   type UpdateGroupBody,
 } from '@gameseater/core'
 
@@ -209,6 +211,16 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
       parsed(await send('PATCH', suggestionPath(suggestionId), credentials, game), nightDetailSchema),
     withdrawGame: async (credentials: Credentials, suggestionId: string) =>
       parsed(await send('PATCH', suggestionPath(suggestionId), credentials, { withdraw: true }), nightDetailSchema),
+    /** The player's own response to the night (S9), whether or not it can still change. */
+    getMyResponse: async (credentials: Credentials, nightId: string) =>
+      parsed(await send('GET', `${nightPath(nightId)}/my-response`, credentials, undefined), myResponseSchema),
+    /**
+     * Saves the whole response, in place of the one before (FR-RP-1 to 5), and answers with the night.
+     * Fails with 409, saving nothing: `game-gone` when a ranked game is no longer on the night, or
+     * `night-closed`.
+     */
+    saveMyResponse: async (credentials: Credentials, nightId: string, response: SaveResponseBody) =>
+      parsed(await send('PUT', `${nightPath(nightId)}/my-response`, credentials, response), nightDetailSchema),
     /** The group's past locations that start with `typed` (FR-GN-2). */
     listLocations: async (credentials: Credentials, groupId: string, typed: string) =>
       parsed(

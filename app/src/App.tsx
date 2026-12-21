@@ -140,7 +140,8 @@ export default function App({ api: givenApi = defaultApi, turnstile = defaultTur
   }
 
   return (
-    <div className="flex h-app flex-col">
+    // A screen that takes the whole phone, such as My response, marks itself and goes without the tab bar.
+    <div className="flex h-app flex-col has-data-full-screen:[&>nav]:hidden">
       <main className="min-h-0 flex-1">
         {resting ? (
           rest

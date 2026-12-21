@@ -241,10 +241,12 @@ describe('seed runner', () => {
          JOIN suggestions s ON s.id = p.suggestion_id AND s.night_id = p.night_id AND s.withdrawn_at IS NULL
          ORDER BY p.player_id, p.rank`,
       ) as { player_id: string; suggestion_id: string; rank: number; can_teach: number }[]
-      const byPlayer = Map.groupBy(rows, row => row.player_id)
-      expect(byPlayer.size).toBe(8)
-      for (const ranked of byPlayer.values()) {
-        const ranking = ranked.map(row => ({ gameId: row.suggestion_id, rank: row.rank, canTeach: row.can_teach === 1 }))
+      const players = [...new Set(rows.map(row => row.player_id))]
+      expect(players).toHaveLength(8)
+      for (const player of players) {
+        const ranking = rows
+          .filter(row => row.player_id === player)
+          .map(row => ({ gameId: row.suggestion_id, rank: row.rank, canTeach: row.can_teach === 1 }))
         expect(saveResponseBodySchema.safeParse({ attendance: 'yes', ranking }).success).toBe(true)
       }
 

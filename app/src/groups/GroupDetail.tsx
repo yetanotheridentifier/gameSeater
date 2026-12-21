@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, type Api } from '../api.ts'
 import { ActionSheet, ConfirmDialog } from '../dialogs.tsx'
 import { ChevronRight, Crown, LogOut, Rotate, Share, UserX } from '../icons.tsx'
+import { initials } from '../initials.ts'
 import type { StoredPlayer } from '../player.ts'
 import ScreenHeader from '../ScreenHeader.tsx'
 import { shareLink } from '../shareLink.ts'
@@ -18,15 +19,6 @@ type Props = {
 }
 
 type Member = Detail['members'][number]
-
-/** Up to two initials for a member's avatar: "Jim B" gives "JB". */
-const initials = (name: string) =>
-  name
-    .split(' ')
-    .map(part => [...part][0] ?? '')
-    .join('')
-    .slice(0, 2)
-    .toUpperCase()
 
 const couldNotSave = () => "Couldn't save. Try again."
 
