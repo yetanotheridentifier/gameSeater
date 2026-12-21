@@ -14,6 +14,7 @@
     "dev": "node scripts/dev.mjs",
     "dev:app": "npm run dev --workspace app",
     "seed": "node scripts/seed.mjs",
+    "creation-code": "node scripts/creation-code.mjs",
     "build": "npm run build --workspace app",
     "preview": "npm run preview --workspace app",
     "lint": "oxlint --max-warnings 0",

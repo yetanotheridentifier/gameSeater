@@ -1,5 +1,9 @@
-import { useMemo, useState } from 'react'
+import { parseInviteFragment, type InviteBody, type InvitePreview } from '@gameseater/core'
+import { useEffect, useMemo, useState } from 'react'
 import { api as defaultApi, watchDailyLimit, type Api } from './api.ts'
+import Groups, { type GroupsApi } from './groups/Groups.tsx'
+import { rememberCode } from './groups/inviteCodes.ts'
+import { Join, LinkNotAvailable } from './groups/Join.tsx'
 import Me from './me/Me.tsx'
 import Welcome from './onboarding/Welcome.tsx'
 import { clearPlayer, loadPlayer, savePlayer, type StoredPlayer } from './player.ts'
@@ -8,7 +12,7 @@ import TabBar, { type Tab } from './TabBar.tsx'
 import { turnstile as defaultTurnstile, type TurnstileSetup } from './turnstile.ts'
 
 type Props = {
-  api?: Pick<Api, 'registerPlayer' | 'renamePlayer' | 'deletePlayer'>
+  api?: Pick<Api, 'registerPlayer' | 'renamePlayer' | 'deletePlayer' | 'previewInvite' | 'joinGroup'> & GroupsApi
   turnstile?: TurnstileSetup
 }
 
@@ -16,6 +20,15 @@ type Props = {
 function registeredPlayer(): StoredPlayer | null {
   const stored = loadPlayer()
   return stored?.registered ? stored : null
+}
+
+/**
+ * The invite link the app was opened with (`/join#g=...&c=...`, docs/screens.md "Deep links"):
+ * its group and code, `invalid` for a `/join` link that does not hold both, or null for any other page.
+ */
+function openedInvite(): InviteBody | 'invalid' | null {
+  if (window.location.pathname !== '/join') return null
+  return parseInviteFragment(window.location.hash) ?? 'invalid'
 }
 
 const TITLES: Record<Tab, string> = { nights: 'Nights', groups: 'Groups', me: 'Me' }
@@ -26,10 +39,84 @@ export default function App({ api: givenApi = defaultApi, turnstile = defaultTur
   // D1's free daily limit is used up: every screen shows that until the player tries again.
   const [resting, setResting] = useState(false)
   const api = useMemo(() => watchDailyLimit(givenApi, () => setResting(true)), [givenApi])
+  const [invite, setInvite] = useState(openedInvite)
+  // What the invite's code opens: null while the server checks it.
+  const [preview, setPreview] = useState<InvitePreview | 'unavailable' | null>(null)
+  // Whether this player is already in the invite's group: null until known.
+  const [alreadyMember, setAlreadyMember] = useState<boolean | null>(null)
+  const [openGroupId, setOpenGroupId] = useState<string | undefined>()
   const rest = <Resting title={player ? TITLES[tab] : 'gameSeater'} onRetry={() => setResting(false)} />
 
+  useEffect(() => {
+    if (invite === null) return
+    // The code leaves the address bar, and so the history, as soon as the app has read it.
+    window.history.replaceState(null, '', '/')
+    if (invite !== 'invalid') api.previewInvite(invite).then(setPreview, () => setPreview('unavailable'))
+  }, [invite, api])
+
+  function finishInvite(groupId?: string) {
+    setInvite(null)
+    setPreview(null)
+    setAlreadyMember(null)
+    if (groupId) {
+      setTab('groups')
+      setOpenGroupId(groupId)
+    }
+  }
+
+  const playerId = player?.id
+  const playerSecret = player?.secret
+  useEffect(() => {
+    if (!playerId || !playerSecret || typeof invite !== 'object' || invite === null) return
+    if (preview === null || preview === 'unavailable') return
+    const credentials = { id: playerId, secret: playerSecret }
+    api.listGroups(credentials).then(
+      async groups => {
+        if (!groups.some(group => group.id === invite.groupId)) return setAlreadyMember(false)
+        // An existing member lands on the group, unchanged (docs/screens.md, "Deep links"), and the
+        // device keeps the link's code to share.
+        const group = await api.getGroup(credentials, invite.groupId)
+        rememberCode(group.id, invite.code, group.codeIssuedAt)
+        finishInvite(group.id)
+      },
+      () => setAlreadyMember(false),
+    )
+  }, [playerId, playerSecret, invite, preview, api])
+
+  if (resting && (!player || invite !== null)) return <main className="h-dvh">{rest}</main>
+
+  if (invite !== null) {
+    if (invite === 'invalid' || preview === 'unavailable') return <LinkNotAvailable onOk={() => finishInvite()} />
+    if (preview !== null) {
+      if (!player) {
+        return (
+          <Welcome
+            api={api}
+            turnstile={turnstile}
+            group={{ name: preview.name, memberNames: preview.memberNames }}
+            onRegistered={setPlayer}
+          />
+        )
+      }
+      if (alreadyMember === false) {
+        return (
+          <Join
+            name={preview.name}
+            memberCount={preview.memberNames.length}
+            onNotNow={() => finishInvite()}
+            onJoin={async () => {
+              const joined = await api.joinGroup({ id: player.id, secret: player.secret }, invite)
+              rememberCode(joined.id, invite.code, joined.codeIssuedAt)
+              finishInvite(joined.id)
+            }}
+          />
+        )
+      }
+    }
+    return <main className="h-dvh bg-bg" aria-busy="true" />
+  }
+
   if (!player) {
-    if (resting) return <main className="h-dvh">{rest}</main>
     return (
       <Welcome
         api={api}
@@ -61,6 +148,8 @@ export default function App({ api: givenApi = defaultApi, turnstile = defaultTur
               setPlayer(null)
             }}
           />
+        ) : tab === 'groups' ? (
+          <Groups key={openGroupId} player={player} api={api} turnstile={turnstile} openGroupId={openGroupId} />
         ) : (
           <header className="px-4 pt-[calc(env(safe-area-inset-top)+--spacing(3))]">
             <h1 className="pt-2 pb-4 text-large-title">{TITLES[tab]}</h1>
@@ -71,6 +160,7 @@ export default function App({ api: givenApi = defaultApi, turnstile = defaultTur
         current={tab}
         onSelect={selected => {
           setResting(false)
+          setOpenGroupId(undefined)
           setTab(selected)
         }}
       />

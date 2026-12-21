@@ -72,6 +72,63 @@ export const User = () => (
   </Icon>
 )
 
+export const ChevronLeft = () => (
+  <Icon>
+    <path d="m15 18-6-6 6-6" />
+  </Icon>
+)
+
+export const Warning = () => (
+  <Icon size={20}>
+    <path d="M12 3 2 20h20L12 3z" />
+    <path d="M12 10v4M12 17h.01" />
+  </Icon>
+)
+
+export const Share = () => (
+  <Icon>
+    <path d="M4 12v8h16v-8" />
+    <path d="M12 3v13" />
+    <path d="m7 8 5-5 5 5" />
+  </Icon>
+)
+
+export const Rotate = () => (
+  <Icon>
+    <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+    <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+    <path d="M21 3v5h-5M3 21v-5h5" />
+  </Icon>
+)
+
+export const LogOut = () => (
+  <Icon size={20}>
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <path d="m16 17 5-5-5-5M21 12H9" />
+  </Icon>
+)
+
+export const Crown = () => (
+  <Icon>
+    <path d="m3 7 4 4 5-6 5 6 4-4-2 12H5L3 7z" />
+  </Icon>
+)
+
+export const UserX = () => (
+  <Icon>
+    <circle cx="9" cy="8" r="4" />
+    <path d="M2 21c0-4 3-6 7-6s7 2 7 6" />
+    <path d="m17 8 4 4M21 8l-4 4" />
+  </Icon>
+)
+
+export const Link = () => (
+  <Icon size={40}>
+    <path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" />
+    <path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />
+  </Icon>
+)
+
 /** The mark on the welcome screen: a table with six seats, one of them taken. */
 export const Mark = () => (
   <svg width={72} height={72} viewBox="0 0 72 72" aria-hidden="true">

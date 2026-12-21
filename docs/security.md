@@ -139,30 +139,76 @@ and removed member. The type requires a status for every caller, so a row cannot
   whose route does not exist. Only middleware registered with `use` is skipped; a route registered
   with `all` is always reported, because no row can cover every method. The same file checks the
   rows themselves: no route has two rows, a `public` row expects the same status from every caller,
-  and a `members` row gives a non-member 404, never 403. Tests on small fixture apps pin each of
+  a `members` row gives a non-member 404, never 403, and a `self` or `player` row gives an anonymous
+  caller 401. Tests on small fixture apps pin each of
   these checks.
 
 Both run in `npm run check`, so CI's `check` job fails on a missing row.
 
-A row's access is `public` (every caller expects the same status), `members` (a non-member gets 404)
-or `self` (the player acting on themself: each identified caller fills the path's `:playerId` with its
-own ID, and an anonymous caller gets 401). A row can also say what it sends besides the caller's
-identity (`request`): a JSON body, and headers that replace the caller's, made afresh for each case.
+A row's access is `public` (every caller expects the same status), `members` (a non-member gets 404),
+`self` (the player acting on themself: each identified caller fills the path's `:playerId` with its
+own ID, and an anonymous caller gets 401) or `player` (any registered player; an anonymous caller gets
+401). A row can also say what it sends besides the caller's identity (`request`): a JSON body, and
+headers that replace the caller's, made afresh for each case.
 
-The anonymous caller sends no identity headers. Every identified caller is a player registered
-through `POST /players` for that case. Groups and roles do not exist yet, so the non-member, member,
-organiser, admin and removed member are all plain registered players for now; each gains its relation
-to a group as the group endpoints arrive.
+Every case starts with a new group, made through `POST /groups` by its own admin with a fresh creation
+code (`worker/src/groupFixtures.ts`). The caller then fills `:groupId` with that group, and knows its
+current join code and an unused creation code of its own:
+
+- **anonymous**: no identity headers.
+- **non-member**: a registered player in no group.
+- **member**: registered, then joined with the code.
+- **organiser**: groups have no organiser role (the organiser is the member who made a night), so until
+  nights exist this caller is a plain member.
+- **admin**: a member the group's creator made admin; the creator stays admin too.
+- **removed member**: joined, then removed by the admin. The code has not been rotated since, so the
+  old link still works for them (removal is not a ban).
 
 | Endpoint | Access | Anonymous | Non-member | Member | Organiser | Admin | Removed member |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `GET /health` | public | 200 | 200 | 200 | 200 | 200 | 200 |
 | `POST /players` (a new identity in the headers, a passing Turnstile token) | public | 201 | 201 | 201 | 201 | 201 | 201 |
 | `PATCH /players/:playerId` (own ID, rename) | self | 401 | 200 | 200 | 200 | 200 | 200 |
+| `GET /groups` | player | 401 | 200 | 200 | 200 | 200 | 200 |
+| `POST /groups` (own unused creation code, passing token) | player | 401 | 201 | 201 | 201 | 201 | 201 |
+| `POST /groups/invite` (the group's current code) | public | 200 | 200 | 200 | 200 | 200 | 200 |
+| `POST /groups/join` (the group's current code) | player | 401 | 200 | 200 | 200 | 200 | 200 |
+| `GET /groups/:groupId` | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `PATCH /groups/:groupId` (rotate the code) | members | 401 | 404 | 403 | 403 | 200 | 404 |
+| `POST /groups/:groupId/leave` | members | 401 | 404 | 204 | 204 | 204 | 404 |
+
+A member who is not an admin gets 403 from `PATCH /groups/:groupId`: they can already see the group,
+so 403 reveals nothing.
 
 `worker/src/players.test.ts` covers what the matrix cannot: another player's ID gets 404, a wrong
 secret 401, a deleted player 401, an ID registered with another secret 409, and a missing or failing
-Turnstile token 403.
+Turnstile token 403. `worker/src/groups.test.ts` does the same for groups: a reused creation code, a
+code never issued, a wrong join code, a code from another group, a rotated code, and a removed
+member's old code after rotation are all refused; the 11th code check a minute from one IP gets 429.
+
+## Group codes
+
+| Code | Made by | Stored | Sent |
+| --- | --- | --- | --- |
+| Creation code | `scripts/creation-code.mjs`, run by the owner: 16 characters from Node's `randomBytes` | SHA-256 in `creation_codes`; redeeming it records the player and group in the same transaction that makes the group, so it can never make a second | Printed once to the owner's terminal; typed into S14; sent in the `POST /groups` body |
+| Join code | The Worker, `crypto.getRandomValues`: 16 characters, on creation and on each rotation | SHA-256 in `groups.join_code_hash`; rotating replaces it, so every older link fails | In the `POST /groups` or rotation answer, the only time the server sends it; in the link's fragment (`#c=`), never its path or query; in request bodies, never a URL |
+
+Both are 16 characters of the 32-letter base32 alphabet, 80 random bits (the spec asks for 60); `% 32`
+on a random byte has no bias since 256 is a multiple of 32. A fast hash is enough for 80 random bits,
+as for the device secret. Codes are looked up by their hash in an indexed column rather than compared
+in constant time: timing could at most reveal how much of a hash matched, which says nothing useful
+about a random code. No code is logged: the error handler logs only the route and the error's name.
+
+Guessing is held off by the `JOIN_LIMIT` binding: 10 code checks a minute per client IP across
+`POST /groups/invite` and `POST /groups/join`, whether the code is right or not (the binding counts
+every call). With 80 bits that is far beyond reach even with the deployed limit's loose counting. A
+creation code needs a Turnstile token and an identity, and counts against the per-player write limit.
+
+`POST /groups/invite` answers anyone holding a current code, identity or not, with the group's name
+and members' names, so a new player's name can be checked against them before they register. Anyone
+holding the code can join and see the same, so it reveals nothing more than the link already grants.
+
+Removal is not a ban (FR-GR-4): to keep someone out, the admin removes them and rotates the code.
 
 The Worker tests start the Worker through `worker/src/testWorker.ts`, which gives each request its own
 client IP (so the per-IP limit bites only where a test means it to) and stands a fake Siteverify on
@@ -220,13 +266,14 @@ everyone.
 | --- | --- | --- |
 | Request body | 16 KB (`API_LIMITS.bodyBytes` in `packages/core/src/limits.ts`) on every route, checked before anything reads the body: by `Content-Length` when sent, otherwise by counting as it streams in. Over it: 413 `too-large` | `worker/src/limits.test.ts` (16 KB + 1 refused, a 16 KB body read, chunked bodies counted) |
 | Writes per client IP | 60 a minute per `CF-Connecting-IP` (set by Cloudflare, not by the client), every POST, PUT, PATCH and DELETE, before the body is read; reads are not counted. Over it: 429 `rate-limited`, `Retry-After: 60` | `worker/src/limits.test.ts`, and `worker/src/index.test.ts` in each environment's configuration |
+| Invite code checks | 10 a minute per client IP (`JOIN_LIMIT`) across `POST /groups/invite` and `POST /groups/join`, before the code is looked up. Over it: 429 as above | `worker/src/groups.test.ts` (the 11th check refused) |
 | Writes per player | 20 a minute per authenticated player, counted in `requirePlayer` after the secret is checked, so a stranger who knows a player's ID cannot use up that player's limit. Over it: 429 as above | `worker/src/limits.test.ts` |
 | Suggestions per night | 30 (`API_LIMITS.suggestionsPerNight`), with `capReached` in `worker/src/limits.ts`; over it: 409 `cap-reached`. The check and the insert are two statements, so two requests racing for the last place can both get in: the cap bounds abuse, not an exact total | `worker/src/limits.test.ts` (the helper: 30 allowed, the 31st refused); the endpoint arrives with suggestions |
 | Text fields | 200 characters (`API_LIMITS.textFieldMax`) unless a field has a tighter cap of its own (display names: 24). Free-text fields take their cap from it in their `packages/core` schema | `packages/core/src/limits.test.ts`, and each schema's tests |
 | D1's daily limit | When D1 refuses a query because the free plan's rows read or written for the day are used up, the Worker answers 503 `daily-limit` with `Retry-After` until midnight UTC, and the app shows "gameSeater is resting" with the reset time in the viewer's zone | `worker/src/errors.test.ts` (D1's documented messages), `app/src/App.test.tsx`, `e2e/onboarding.spec.ts` |
 
-**Why the Workers Rate Limiting binding.** The rate limits use two `ratelimits` bindings in
-`worker/wrangler.jsonc` (`IP_WRITE_LIMIT`, `PLAYER_WRITE_LIMIT`), each environment with its own
+**Why the Workers Rate Limiting binding.** The rate limits use three `ratelimits` bindings in
+`worker/wrangler.jsonc` (`IP_WRITE_LIMIT`, `PLAYER_WRITE_LIMIT`, `JOIN_LIMIT`), each environment with its own
 namespace IDs so no counters are shared. The alternatives cost more of what the limits protect: a
 counter in D1 would spend D1 rows written on every request, the very allowance an attacker would be
 trying to use up, and a Durable Object adds requests and storage to another metered service.

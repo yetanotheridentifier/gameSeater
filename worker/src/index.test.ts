@@ -87,7 +87,7 @@ describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
   it('has the migrations applied to its D1 database', async () => {
     const { DB } = await server.harness.getWorker<Env>().getEnv()
     const { results } = await DB.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>()
-    expect(results.map(row => row.name)).toEqual(['0001_baseline.sql', '0002_players.sql'])
+    expect(results.map(row => row.name)).toEqual(['0001_baseline.sql', '0002_players.sql', '0003_groups.sql'])
   })
 
   it.each(allowed)('allows the origin %s', async origin => {

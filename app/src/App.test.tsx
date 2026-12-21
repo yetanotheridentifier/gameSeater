@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { GroupDetail, GroupSummary } from '@gameseater/core'
 import { ApiError } from './api.ts'
 import App from './App.tsx'
 import { loadPlayer, savePlayer } from './player.ts'
@@ -7,6 +8,7 @@ import { loadPlayer, savePlayer } from './player.ts'
 afterEach(() => {
   cleanup()
   localStorage.clear()
+  window.history.replaceState(null, '', '/')
 })
 
 const jim = {
@@ -21,7 +23,34 @@ function fakeApi() {
     registerPlayer: vi.fn(async (c: { id: string }, displayName: string) => ({ id: c.id, displayName })),
     renamePlayer: vi.fn(async (c: { id: string }, displayName: string) => ({ id: c.id, displayName })),
     deletePlayer: vi.fn(async () => undefined),
+    listGroups: vi.fn(async () => [] as GroupSummary[]),
+    getGroup: vi.fn(async (): Promise<GroupDetail> => thursdayDetail),
+    createGroup: vi.fn(async () => ({ group: thursdayDetail, joinCode: CODE })),
+    previewInvite: vi.fn(async () => ({ id: GROUP_ID, name: 'Thursday Games', memberNames: ['Jim B', 'Sam K'] })),
+    joinGroup: vi.fn(async () => thursdayDetail),
+    rotateInvite: vi.fn(async () => ({ group: thursdayDetail, joinCode: CODE })),
+    removeMember: vi.fn(async () => thursdayDetail),
+    makeAdmin: vi.fn(async () => thursdayDetail),
+    leaveGroup: vi.fn(async () => undefined),
   }
+}
+
+const GROUP_ID = '00000000-0000-4000-8000-000000000101'
+const CODE = 'seedthursdaygame'
+const thursdayDetail: GroupDetail = {
+  id: GROUP_ID,
+  name: 'Thursday Games',
+  role: 'member',
+  codeIssuedAt: '2026-12-01T00:00:00.000Z',
+  members: [
+    { id: '00000000-0000-4000-8000-000000000001', displayName: 'Jim B', role: 'admin' },
+    { id: jim.id, displayName: 'Sam K', role: 'member' },
+  ],
+}
+
+/** Opens the app at an invite link. */
+function openInvite(fragment: string) {
+  window.history.replaceState(null, '', `/join${fragment}`)
 }
 
 const tabs = () => screen.getByRole('navigation', { name: 'Tabs' })
@@ -118,6 +147,68 @@ describe('App', () => {
       expect(screen.queryByRole('navigation')).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
       expect((screen.getByLabelText('Your name in the group') as HTMLInputElement).value).toBe('Sam K')
+    })
+  })
+
+  describe('opened from an invite link', () => {
+    it('checks the code with the server, takes it out of the address bar, then offers to join (S4)', async () => {
+      savePlayer(jim)
+      const api = fakeApi()
+      openInvite(`#g=${GROUP_ID}&c=${CODE}`)
+      render(<App api={api} turnstile={turnstile} />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Thursday Games' })).toBeTruthy()
+      expect(screen.getByText('2 members')).toBeTruthy()
+      expect(api.previewInvite).toHaveBeenCalledWith({ groupId: GROUP_ID, code: CODE })
+      expect(window.location.href).not.toContain(CODE)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Join' }))
+      await waitFor(() => expect(within(tabs()).getByRole('button', { name: 'Groups' }).getAttribute('aria-current')).toBe('page'))
+      expect(api.joinGroup).toHaveBeenCalledWith({ id: jim.id, secret: jim.secret }, { groupId: GROUP_ID, code: CODE })
+      expect(await screen.findByRole('button', { name: /Share invite link/ })).toBeTruthy()
+    })
+
+    it('shows that the link no longer works when the server refuses the code (S16), naming no group', async () => {
+      savePlayer(jim)
+      const api = fakeApi()
+      api.previewInvite.mockRejectedValueOnce(new ApiError(404, 'not-found'))
+      openInvite(`#g=${GROUP_ID}&c=${CODE}`)
+      render(<App api={api} turnstile={turnstile} />)
+      expect(await screen.findByRole('heading', { name: 'This invite link no longer works' })).toBeTruthy()
+      expect(screen.queryByText(/Thursday/)).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+      expect(tabs()).toBeTruthy()
+    })
+
+    it('shows the same for a link missing its code, without asking the server', async () => {
+      const api = fakeApi()
+      openInvite(`#g=${GROUP_ID}`)
+      render(<App api={api} turnstile={turnstile} />)
+      expect(await screen.findByRole('heading', { name: 'This invite link no longer works' })).toBeTruthy()
+      expect(api.previewInvite).not.toHaveBeenCalled()
+    })
+
+    it("runs onboarding first, warning of a name already in the group, then offers to join", async () => {
+      const api = fakeApi()
+      openInvite(`#g=${GROUP_ID}&c=${CODE}`)
+      render(<App api={api} turnstile={turnstile} />)
+      expect(await screen.findByRole('heading', { name: 'Join Thursday Games' })).toBeTruthy()
+      fireEvent.change(screen.getByLabelText('Your name in the group'), { target: { value: 'sam k' } })
+      await waitFor(() => expect(continueButton().disabled).toBe(false))
+      fireEvent.click(continueButton())
+      expect(await screen.findByText(/Thursday Games already has a Sam K/)).toBeTruthy()
+      fireEvent.click(continueButton())
+      expect(await screen.findByRole('button', { name: 'Join' })).toBeTruthy()
+    })
+
+    it('takes an existing member straight to the group', async () => {
+      savePlayer(jim)
+      const api = fakeApi()
+      api.listGroups.mockResolvedValue([{ id: GROUP_ID, name: 'Thursday Games', memberCount: 2, role: 'member' }])
+      openInvite(`#g=${GROUP_ID}&c=${CODE}`)
+      render(<App api={api} turnstile={turnstile} />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Thursday Games' })).toBeTruthy()
+      expect(await screen.findByRole('button', { name: 'Back' })).toBeTruthy()
+      expect(api.joinGroup).not.toHaveBeenCalled()
     })
   })
 })

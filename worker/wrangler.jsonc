@@ -25,9 +25,11 @@
   // Write rate limits (docs/security.md): every write per client IP, and every write by an
   // authenticated player. The same limits in every environment; each environment has its own
   // namespace IDs, which are unique within the Cloudflare account, so no counters are shared.
+  // `JOIN_LIMIT` counts invite-code checks (preview and join) per client IP, so codes cannot be guessed.
   "ratelimits": [
     { "name": "IP_WRITE_LIMIT", "namespace_id": "37001", "simple": { "limit": 60, "period": 60 } },
     { "name": "PLAYER_WRITE_LIMIT", "namespace_id": "37002", "simple": { "limit": 20, "period": 60 } },
+    { "name": "JOIN_LIMIT", "namespace_id": "37003", "simple": { "limit": 10, "period": 60 } },
   ],
   "d1_databases": [
     {
@@ -52,6 +54,7 @@
       "ratelimits": [
         { "name": "IP_WRITE_LIMIT", "namespace_id": "37011", "simple": { "limit": 60, "period": 60 } },
         { "name": "PLAYER_WRITE_LIMIT", "namespace_id": "37012", "simple": { "limit": 20, "period": 60 } },
+        { "name": "JOIN_LIMIT", "namespace_id": "37013", "simple": { "limit": 10, "period": 60 } },
       ],
       "d1_databases": [
         {
@@ -75,6 +78,7 @@
       "ratelimits": [
         { "name": "IP_WRITE_LIMIT", "namespace_id": "37021", "simple": { "limit": 60, "period": 60 } },
         { "name": "PLAYER_WRITE_LIMIT", "namespace_id": "37022", "simple": { "limit": 20, "period": 60 } },
+        { "name": "JOIN_LIMIT", "namespace_id": "37023", "simple": { "limit": 10, "period": 60 } },
       ],
       "d1_databases": [
         {

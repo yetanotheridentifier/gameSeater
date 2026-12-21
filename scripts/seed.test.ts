@@ -73,6 +73,7 @@ describe('seed runner', () => {
     expect(query(persist, 'SELECT name FROM d1_migrations ORDER BY id')).toEqual([
       { name: '0001_baseline.sql' },
       { name: '0002_players.sql' },
+      { name: '0003_groups.sql' },
     ])
   })
 
@@ -113,6 +114,28 @@ describe('seed runner', () => {
       expect(player.id).toBe(`00000000-0000-4000-8000-0000000000${n}`)
       expect(player.secret_hash).toBe(createHash('sha256').update(`5eed${'0'.repeat(26)}${n}`).digest('hex'))
     })
+  })
+
+  it('loads two groups of seed players, each with an admin and a join code that is a public test value', () => {
+    const persist = join(dir, 'state')
+    expect(seed('--persist-to', persist).status).toBe(0)
+
+    const groups = query(
+      persist,
+      `SELECT g.name, g.join_code_hash,
+         (SELECT group_concat(p.display_name, ', ') FROM memberships m JOIN players p ON p.id = m.player_id
+          WHERE m.group_id = g.id AND m.removed_at IS NULL AND m.role = 'admin') AS admins,
+         (SELECT COUNT(*) FROM memberships m WHERE m.group_id = g.id AND m.removed_at IS NULL) AS members
+       FROM groups g ORDER BY g.name`,
+    )
+    const sha = (value: string) => createHash('sha256').update(value).digest('hex')
+    expect(groups).toEqual([
+      { name: 'Sunday Boardgamers', join_code_hash: sha('seedsundaygames2'), admins: 'Hana J', members: 6 },
+      { name: 'Thursday Games', join_code_hash: sha('seedthursdaygame'), admins: 'Jim B, Priya R', members: 9 },
+    ])
+    expect(query(persist, 'SELECT code_hash, used_at FROM creation_codes')).toEqual([
+      { code_hash: sha('seedcreationcode'), used_at: null },
+    ])
   })
 
   it('fails when a seed file is bad', () => {

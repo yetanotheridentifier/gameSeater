@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CALLERS, callerSetups, fillPath, matrix } from './authMatrix.ts'
+import { issueCreationCode } from './groupFixtures.ts'
 import { startWorker, type TestWorker } from './testWorker.ts'
 
 /**
@@ -21,7 +22,11 @@ describe('authorisation matrix', () => {
   const cases = matrix.flatMap(row => CALLERS.map(caller => ({ row, caller, status: row.expect[caller] })))
 
   it.each(cases)('$row.method $row.path as $caller gives $status', async ({ row, caller, status }) => {
-    const identity = await callerSetups[caller]({ fetch: server.fetch })
+    const identity = await callerSetups[caller]({
+      fetch: server.fetch,
+      harness: server.harness,
+      issueCreationCode: () => issueCreationCode(server.harness),
+    })
     const extra = row.request?.(identity) ?? {}
     const response = await server.fetch(fillPath(row.path, identity.params), {
       method: row.method,
