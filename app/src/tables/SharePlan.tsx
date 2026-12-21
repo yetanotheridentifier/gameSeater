@@ -1,4 +1,13 @@
-import { nightLink, planExportText, type NightDetail as Night, type PublishedPlan } from '@gameseater/core'
+import {
+  nightLink,
+  planExportText,
+  planInput,
+  unseatedPlayers,
+  type NightDetail as Night,
+  type NightResponses,
+  type PlanTable,
+  type PublishedTable,
+} from '@gameseater/core'
 import { Fragment, useEffect, useState } from 'react'
 import { Copy, Share } from '../icons.tsx'
 import type { NightsApi } from '../nights/Nights.tsx'
@@ -10,17 +19,27 @@ import { primaryButton, secondaryButton, toast } from '../ui.ts'
 type Props = {
   player: StoredPlayer
   night: Night
-  api: Pick<NightsApi, 'getPlan' | 'getPlanning'>
+  api: Pick<NightsApi, 'getPlan' | 'getPlanning' | 'getResponses'>
   onBack: () => void
 }
 
-/** What was last published as the group sees it, and whether it replaced a plan they had. */
-type Loaded = { tables: NonNullable<PublishedPlan>; updated: boolean } | null
+type NotSeated = { displayName: string; maybe: boolean }[]
+/** What was last published as the group sees it, who has no seat in it, and whether it replaced a plan they had. */
+type Loaded = { tables: PublishedTable[]; notSeated: NotSeated; updated: boolean } | null
+
+/** Everyone still coming who has no seat in the published plan. Someone who has left is not among the replies. */
+function notSeatedIn(published: PlanTable[], replies: NightResponses, night: Night): NotSeated {
+  return unseatedPlayers(planInput(replies, night.suggestions), published).map(playerId => {
+    const { displayName, attendance } = replies.find(reply => reply.playerId === playerId)!
+    return { displayName, maybe: attendance === 'maybe' }
+  })
+}
 
 /**
  * S11, for the organiser and group admins: the published plan as text, to copy or hand to the share sheet
  * (FR-TP-6). The text is made when the screen opens, so a tap can call the share sheet at once: iOS
- * refuses it after any wait. It comes from the plan members see, never from a draft.
+ * refuses it after any wait. It comes from the plan members see, never from a draft. Who has no seat is
+ * worked out here from the replies, which only those who manage the night are given.
  */
 export default function SharePlan({ player, night, api, onBack }: Props) {
   const { id, secret } = player
@@ -32,20 +51,33 @@ export default function SharePlan({ player, night, api, onBack }: Props) {
   useEffect(() => {
     let current = true
     const credentials = { id, secret }
-    Promise.all([api.getPlan(credentials, night.id), api.getPlanning(credentials, night.id)]).then(
-      ([tables, planning]) => current && setLoaded(tables && { tables, updated: planning.updatedPlan === true }),
+    Promise.all([
+      api.getPlan(credentials, night.id),
+      api.getPlanning(credentials, night.id),
+      api.getResponses(credentials, night.id),
+    ]).then(
+      ([tables, { plan, updatedPlan }, replies]) => {
+        if (!current) return
+        const published = plan?.published
+        setLoaded(
+          tables && published
+            ? { tables, notSeated: notSeatedIn(published, replies, night), updated: updatedPlan === true }
+            : null,
+        )
+      },
       () => current && setFailed(true),
     )
     return () => {
       current = false
     }
-  }, [api, id, secret, night.id])
+  }, [api, id, secret, night])
 
   const text =
     loaded &&
     planExportText(
       { ...night, link: nightLink(window.location.origin, night.id) },
       loaded.tables,
+      loaded.notSeated,
       loaded.updated,
     )
 

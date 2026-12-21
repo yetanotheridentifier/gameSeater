@@ -92,7 +92,8 @@ export async function fakeWorker(
       }
     }) ?? null
 
-  const summary = (id: string) => ({ ...nights.get(id), myAttendance: response.attendance })
+  const plannedReply = replies.find(({ playerId }) => playerId === player.id)?.attendance ?? null
+  const summary = (id: string) => ({ ...nights.get(id), myAttendance: response.attendance ?? plannedReply })
   const detail = (id: string) => {
     const { status } = nights.get(id)!
     const open = status === 'open'

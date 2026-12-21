@@ -38,8 +38,8 @@ type Props = {
 /**
  * S6, Night: when and where, the share link (FR-GN-6), a one-tap reply (FR-RP-1), who is coming, Edit
  * night and Plan tables (S10) for whoever manages it (FR-GN-4, FR-TP-1), the games suggested (FR-GS-1), and
- * My response (S9), or the tables once they are published (FR-TP-7). A night the server does not give this
- * player shows that the link does not work (S16).
+ * My response (S9), or the tables once they are published (FR-TP-7), with the player's own table or that
+ * they have no seat. A night the server does not give this player shows that the link does not work (S16).
  */
 export default function NightDetail({ player, nightId, api, onBack }: Props) {
   const { id, secret } = player
@@ -141,6 +141,9 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
   const locked = night.status === 'locked'
   const replies = night.attendees.length + night.declined
   const { yourTable } = night
+  /** Coming, or perhaps, but at no table members can see. Only this player's own reply and seat say so. */
+  const noSeat =
+    night.tablesPublished && !yourTable && (night.myAttendance === 'yes' || night.myAttendance === 'maybe')
 
   return (
     <div className="flex h-full flex-col">
@@ -191,6 +194,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
             <ChevronRight className="flex-none text-ink-muted" />
           </button>
         )}
+        {noSeat && <p className="shrink-0 rounded-md bg-surface px-4 py-3 text-body">You don&apos;t have a seat yet</p>}
         {copied && (
           <div role="status" className={toast}>
             Copied. Paste it into your group chat.

@@ -71,10 +71,25 @@ describe('the published plan', () => {
     expect(button(/^Your table/).textContent).toBe('Your tableCascadiaNo teacher · 3 players')
   })
 
-  it('still offers every table to a member who has none', async () => {
-    await open(locked({ tablesPublished: true, canPlan: false }))
+  const NO_SEAT = "You don't have a seat yet"
+
+  it.each(['yes', 'maybe'] as const)('tells a member who said %s that they have no seat, and still offers every table', async reply => {
+    await open(locked({ tablesPublished: true, canPlan: false, myAttendance: reply }))
+    expect(screen.getByText(NO_SEAT)).toBeTruthy()
     expect(screen.queryByText('Your table')).toBeNull()
-    expect(button('See all tables')).toBeTruthy()
+    fireEvent.click(button('See all tables'))
+    await heading('Tables')
+  })
+
+  it.each([
+    ['said No', locked({ tablesPublished: true, myAttendance: 'no' })],
+    ['never replied', locked({ tablesPublished: true, myAttendance: null })],
+    ['has a seat', locked({ tablesPublished: true, yourTable: published[1]! })],
+    ['is waiting for tables to be published', locked()],
+    ['can still reply', night()],
+  ])('says nothing about a seat to a member who %s', async (_, shown) => {
+    await open(shown)
+    expect(screen.queryByText(NO_SEAT)).toBeNull()
   })
 
   it('keeps My response until a plan is published, and says nothing of a draft', async () => {

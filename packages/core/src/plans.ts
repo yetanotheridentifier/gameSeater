@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { displayNameSchema, playerIdSchema } from './identity.ts'
 import { API_LIMITS } from './limits.ts'
 import { OPTIMISER_LIMITS } from './optimiser/schema.ts'
-import { compareGames, scoreSeating, sortedMaybePlayers, sortedYesPlayers } from './optimiser/score.ts'
+import { compareGames, scoreSeating } from './optimiser/score.ts'
 import type { Attendance, OptimiserInput, Score, Table, TwoStageResult, Warning } from './optimiser/types.ts'
 import { planWarnings } from './optimiser/warnings.ts'
 import type { NightResponses } from './responses.ts'
@@ -133,10 +133,15 @@ export function samePlan(a: readonly PlanTable[], b: readonly PlanTable[]): bool
   return written(a) === written(b)
 }
 
-/** Everyone coming who has no seat in the plan: those who said Yes, then those who said Maybe, by ID. */
+/**
+ * Everyone coming who has no seat in the plan: those who said Yes, then those who said Maybe, each in the
+ * order `input` has them. That is the order they joined the group, as at a table (`arrangeSeats`), so it
+ * says nothing of their rankings.
+ */
 export function unseatedPlayers(input: OptimiserInput, tables: readonly PlanTable[]): string[] {
   const seated = new Set(tables.flatMap(({ playerIds }) => playerIds))
-  return [...sortedYesPlayers(input), ...sortedMaybePlayers(input)].map(({ id }) => id).filter(id => !seated.has(id))
+  const left = input.players.filter(({ id }) => !seated.has(id))
+  return (['yes', 'maybe'] as const).flatMap(reply => left.filter(({ attendance }) => attendance === reply).map(({ id }) => id))
 }
 
 /**

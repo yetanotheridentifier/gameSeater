@@ -206,8 +206,11 @@ Worker knows a published plan replaced a different one (`updatedPlan`, below).
 
 **Who sees what.** Members get the published plan only, from `GET /nights/:nightId/plan`: each table's
 number, game and best count, and its players' names, who is teaching and who is a Maybe. No picks, score or
-other warning goes to them, nor who has no seat, nor that a draft exists. `GET /nights/:nightId` adds whether
-tables are published (`tablesPublished`) and the caller's own (`yourTable`). Names, Maybes and teachers are
+other warning goes to them, nor who else has no seat, nor that a draft exists. `GET /nights/:nightId` adds whether
+tables are published (`tablesPublished`) and the caller's own (`yourTable`). With tables published and no
+table of their own, a player who said Yes or Maybe reads "You don't have a seat yet" on the night, which the
+app tells from those two and their own reply (`myAttendance`); someone who said No or never replied reads
+nothing of it. All three are about the caller and the published plan, so a draft changes none of them. Names, Maybes and teachers are
 looked up when the plan is read, so a player who has left or deleted themself shows as "Former player" and
 their name is in no stored plan. Tables are numbered in the order their games were suggested. When several
 Yes players at a table can teach, the first to have joined the group is shown as teaching (`arrangeSeats`);
@@ -220,15 +223,19 @@ sheet that says the player's pick and what the move breaks, so it works by keybo
 announced, and the focus goes with the player. The words for scores, warnings and moves are in `planText.ts`.
 
 **Sharing as text** (S11, `SharePlan.tsx`). The organiser and group admins can turn the published plan into
-plain text. `planExportText` in `packages/core/src/planExport.ts` builds it from what members get from
-`GET /nights/:nightId/plan`, so it holds nothing a member cannot see: the night (group, date and 24-hour time
-in the viewer's zone, location), each table with its teacher, "(if coming)" after a Maybe and "Former player"
-for someone who has gone, a "No teacher" line for a table without one, and `Full plan: <link>` from
-`nightLink`, which carries only the night's ID. Nobody without a seat is named. The screen reads the plan
-and `updatedPlan` when it opens, so the text is ready before a tap: iOS refuses the share sheet after any
-wait. Share (`shareText` in `shareLink.ts`) hands over the text alone, link included, and copies it where
-there is no share sheet; closing the sheet is not an error. While there are changes not yet published,
-the planning screen still offers the plan members see, never the draft.
+plain text. `planExportText` in `packages/core/src/planExport.ts` builds its tables from what members get from
+`GET /nights/:nightId/plan`: the night (group, date and 24-hour time in the viewer's zone, location), each
+table with its teacher, "(if coming)" after a Maybe and "Former player" for someone who has gone, a "No
+teacher" line for a table without one, and `Full plan: <link>` from `nightLink`, which carries only the
+night's ID. Between the tables and the link, `Not seated:` names everyone coming who has no seat in the
+published plan, or is left out when there is nobody: Yes players then Maybes, "(if coming)", each in the
+order they joined the group (`unseatedPlayers`). The app works that out from `GET /nights/:nightId/responses`
+and the published tables in `GET /nights/:nightId/plans`, both only for those who manage the night. Someone
+who has left or deleted themself has no reply there, so is not listed. The screen reads all of it when it
+opens, so the text is ready before a tap: iOS refuses the share sheet after any wait. Share (`shareText` in
+`shareLink.ts`) hands over the text alone, link included, and copies it where there is no share sheet;
+closing the sheet is not an error. While there are changes not yet published, the planning screen still
+offers the plan members see, never the draft.
 
 `updatedPlan` is a field of `GET /nights/:nightId/plans` (and of the answer to a save), and the text starts
 "Updated plan" when it is true. It is true when the night's two latest live published versions differ.

@@ -107,6 +107,8 @@ const SHARED = (origin: string) =>
     'Table 2: Cascadia',
     'Chris T (teaching), Dan W, Ellie M (if coming)',
     '',
+    'Not seated: Fran O (if coming)',
+    '',
     `Full plan: ${origin}/n/${NIGHT_ID}`,
   ].join('\n')
 
@@ -158,6 +160,33 @@ test('Share hands the text alone to the share sheet, from the tap, and closing t
   ])
   await expect(page.getByRole('status')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Share plan' })).toBeVisible()
+})
+
+test('a player left out of the published plan is told so on the night, and a draft that seats them changes nothing', async ({
+  page,
+}) => {
+  const worker = await openPlanning(page)
+  await lockAndPlan(page)
+  const moveJim = async (to: RegExp) => {
+    await page.getByRole('button', { name: /^Move Jim B/ }).click()
+    await page.getByRole('dialog').getByRole('button', { name: to }).click()
+  }
+  await moveJim(/^Not seated/)
+  await page.getByRole('button', { name: 'Publish to the group' }).click()
+  await expect(page.getByText('Members can see this plan')).toBeVisible()
+  await moveJim(/^Brass/)
+  await expect(page.getByRole('button', { name: 'Publish changes' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Share the plan members see' }).click()
+  await expect(page.getByTestId('plan-text')).toContainText('Not seated: Jim B, Fran O (if coming)')
+
+  worker.stopManaging()
+  await page.goto(`/n/${NIGHT_ID}`)
+  await expect(page.getByText("You don't have a seat yet")).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('button', { name: /^Your table/ })).toHaveCount(0)
+  await expect(page.locator('main')).not.toContainText('Fran O')
+  await page.getByRole('button', { name: 'See all tables' }).click()
+  expect(await rows(page, 'Table 1: Brass')).toEqual(['Sam K', 'Priya R'])
+  await expect(page.locator('main')).not.toContainText(/Fran O|Not seated/)
 })
 
 test('unlocking asks first, then takes the plan back', async ({ page }) => {
