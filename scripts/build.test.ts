@@ -65,6 +65,12 @@ describe('the production build', () => {
     expect(existsSync(join(production, 'index.html'))).toBe(true)
   })
 
+  it('sets no iOS status bar style, so an installed app is laid out to the bottom edge', () => {
+    const html = readFileSync(join(production, 'index.html'), 'utf8')
+    expect(html).not.toContain('apple-mobile-web-app-status-bar-style')
+    expect(html).toContain('apple-mobile-web-app-capable')
+  })
+
   it('has no dev page and no chunk of it', () => {
     expect(existsSync(join(production, 'dev.html'))).toBe(false)
     expect(containing(production, DEV_PAGE_MARKER)).toEqual([])
