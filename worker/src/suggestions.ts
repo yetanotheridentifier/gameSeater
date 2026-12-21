@@ -22,12 +22,10 @@ import { parseBody } from './body.ts'
 import { notFound, now, requireMember } from './groups.ts'
 import { requirePlayer } from './identity.ts'
 import { capReached, capReachedResponse } from './limits.ts'
-import { answerNight, invalidQuery, requireNight, seenNight, type NightsEnv } from './nights.ts'
+import { answerNight, invalidQuery, nightClosed, requireNight, seenNight, type NightsEnv } from './nights.ts'
 
 export const suggestions = new Hono<NightsEnv>()
 
-/** The night is locked, cancelled or past (`canSuggest`), so its games stay as they are. */
-const nightClosed = (c: Context) => c.json({ error: 'night-closed' }, 409)
 const duplicate = (c: Context) => c.json({ error: 'duplicate' }, 409)
 
 /** Whose a suggestion is and on which night, withdrawn or not. */
@@ -120,8 +118,8 @@ suggestions.get('/groups/:groupId/games', requirePlayer, requireMember, async c 
 
 /**
  * Edits a game, for its suggester, or withdraws it, for its suggester or a group admin (FR-GS-4), while
- * the night takes games. Withdrawing keeps the row (0005_suggestions.sql); withdrawing again changes
- * nothing.
+ * the night takes games. Withdrawing keeps the row (0005_suggestions.sql), takes the game out of every
+ * ranking and moves up the games ranked below it, in one transaction; withdrawing again changes nothing.
  */
 suggestions.patch('/suggestions/:suggestionId', requirePlayer, async c => {
   const id = suggestionIdSchema.safeParse(c.req.param('suggestionId'))
@@ -145,10 +143,23 @@ suggestions.patch('/suggestions/:suggestionId', requirePlayer, async c => {
   if (withdrawn) return 'withdraw' in change ? answerNight(c, suggestion.night_id) : notFound(c)
   if (!seen.night.canSuggest) return nightClosed(c)
 
-  const live = "id = ? AND withdrawn_at IS NULL AND EXISTS (SELECT 1 FROM nights n WHERE n.id = night_id AND n.status = 'open')"
+  const live = "id = ?1 AND withdrawn_at IS NULL AND EXISTS (SELECT 1 FROM nights n WHERE n.id = night_id AND n.status = 'open')"
   if ('withdraw' in change) {
-    const done = await db.prepare(`UPDATE suggestions SET withdrawn_at = ? WHERE ${live}`).bind(now(), id.data).run()
-    return done.meta.changes === 1 ? answerNight(c, suggestion.night_id) : nightClosed(c)
+    const [, , done] = await db.batch([
+      db
+        .prepare(
+          `UPDATE preferences SET rank = preferences.rank - 1 FROM preferences gone
+           WHERE gone.suggestion_id = ?1 AND gone.night_id = preferences.night_id
+             AND gone.player_id = preferences.player_id AND gone.rank < preferences.rank
+             AND EXISTS (SELECT 1 FROM suggestions WHERE ${live})`,
+        )
+        .bind(id.data),
+      db
+        .prepare(`DELETE FROM preferences WHERE suggestion_id = ?1 AND EXISTS (SELECT 1 FROM suggestions WHERE ${live})`)
+        .bind(id.data),
+      db.prepare(`UPDATE suggestions SET withdrawn_at = ?2 WHERE ${live}`).bind(id.data, now()),
+    ])
+    return done?.meta.changes === 1 ? answerNight(c, suggestion.night_id) : nightClosed(c)
   }
   const { name, preferredPlayers, minPlayers, maxPlayers } = change
   const key = nameKey(name)
@@ -156,9 +167,9 @@ suggestions.patch('/suggestions/:suggestionId', requirePlayer, async c => {
   const updated = await db
     .prepare(
       `UPDATE OR IGNORE suggestions
-       SET name = ?, name_key = ?, preferred_players = ?, min_players = ?, max_players = ? WHERE ${live}`,
+       SET name = ?2, name_key = ?3, preferred_players = ?4, min_players = ?5, max_players = ?6 WHERE ${live}`,
     )
-    .bind(name, key, preferredPlayers, minPlayers, maxPlayers, id.data)
+    .bind(id.data, name, key, preferredPlayers, minPlayers, maxPlayers)
     .run()
   if (updated.meta.changes === 1) return answerNight(c, suggestion.night_id)
   return (await nameTaken(db, suggestion.night_id, key, id.data)) ? duplicate(c) : nightClosed(c)

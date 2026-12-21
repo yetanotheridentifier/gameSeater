@@ -55,7 +55,7 @@ players.patch('/players/:playerId', requirePlayer, async c => {
   if (!body.ok) return body.response
 
   if ('delete' in body.data) {
-    // One transaction: the player, and every group they were in (S15, "Removes you from every group").
+    // One transaction: the player, and every group and night they were in (S15).
     const at = new Date().toISOString()
     const db = c.env.DB
     const [deleted] = await db.batch([
@@ -65,6 +65,7 @@ players.patch('/players/:playerId', requirePlayer, async c => {
         )
         .bind(at, player.id),
       db.prepare('UPDATE memberships SET removed_at = ? WHERE player_id = ? AND removed_at IS NULL').bind(at, player.id),
+      db.prepare('DELETE FROM responses WHERE player_id = ?').bind(player.id),
     ])
     if (deleted?.meta.changes !== 1) return c.json({ error: 'unauthorised' }, 401)
     return c.body(null, 204)

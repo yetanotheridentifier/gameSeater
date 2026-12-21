@@ -32,6 +32,7 @@ const thursday: NightSummary = {
   startsAt: at(2099, 1, 8, 19),
   location: 'The Dice Box',
   status: 'open',
+  myAttendance: null,
 }
 const sunday: NightSummary = {
   id: OTHER_NIGHT,
@@ -40,10 +41,13 @@ const sunday: NightSummary = {
   startsAt: at(2099, 1, 11, 14),
   location: "Jim's",
   status: 'cancelled',
+  myAttendance: 'yes',
 }
 const past: NightSummary = { ...thursday, id: OTHER_NIGHT, startsAt: at(2020, 1, 2, 19) }
 const seen = (overrides: Partial<NightDetail> = {}): NightDetail => ({
   ...thursday,
+  attendees: [],
+  declined: 0,
   suggestions: [],
   canSuggest: true,
   canEdit: false,
@@ -70,6 +74,8 @@ function fakeApi() {
     suggestGame: vi.fn<NightsApi['suggestGame']>(async () => seen()),
     editGame: vi.fn<NightsApi['editGame']>(async () => seen()),
     withdrawGame: vi.fn<NightsApi['withdrawGame']>(async () => seen()),
+    getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => ({ attendance: null, ranking: [] })),
+    saveMyResponse: vi.fn<NightsApi['saveMyResponse']>(async () => seen()),
   }
 }
 
@@ -84,12 +90,27 @@ describe('Nights (S5)', () => {
     render(<Nights player={me} api={api} />)
     const rows = within(await screen.findByRole('list')).getAllByRole('button')
     expect(rows.map(row => row.textContent)).toEqual([
-      'Thu8JanThursday Games19:00 · The Dice Box',
+      'Thu8JanThursday Games19:00 · The Dice BoxReply',
       "Sun11JanSunday Boardgamers14:00 · Jim'sCancelled",
     ])
     expect(api.listNights).toHaveBeenCalledWith(credentials, 'upcoming')
     expect(button('Upcoming').getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByText(NIGHT)).toBeNull()
+  })
+
+  it('shows the player’s own reply to each, and asks for one only where it can still be given', async () => {
+    const api = fakeApi()
+    const nights = (['yes', 'maybe', 'no', null] as const).flatMap(myAttendance =>
+      (['open', 'locked'] as const).map(status => ({ ...thursday, id: crypto.randomUUID(), myAttendance, status })),
+    )
+    api.listNights.mockResolvedValue(nights)
+    render(<Nights player={me} api={api} />)
+    /** What each row says after its place. */
+    const ends = async () =>
+      within(await screen.findByRole('list')).getAllByRole('button').map(row => row.textContent?.split('The Dice Box')[1])
+    expect(await ends()).toEqual(['Yes', 'Yes', 'Maybe', 'Maybe', 'No', 'No', 'Reply', ''])
+    fireEvent.click(button('Past'))
+    await waitFor(async () => expect(await ends()).toEqual(['Yes', 'Yes', 'Maybe', 'Maybe', 'No', 'No', '', '']))
   })
 
   it('shows past nights, with how long they are kept and no New night', async () => {
