@@ -11,6 +11,11 @@ import { API_LIMITS } from './limits.ts'
 export const NIGHT_LIMITS = Object.freeze({
   /** A night is kept for this many calendar months after it starts, then purged (requirements.md). */
   keptMonths: 3,
+  /**
+   * More hours than any calendar day has in any zone (25, or 24.5, when the clocks go back). A night
+   * that started this long ago is past wherever it was, so its zone need not be looked at.
+   */
+  longestDayHours: 48,
   /** Most locations the type-ahead offers at once. */
   locationSuggestions: 10,
   /** Longest IANA time zone name accepted; the longest in use has 32 characters. */
@@ -28,7 +33,8 @@ export const startsAtSchema = z.iso.datetime({ precision: 3 })
 
 /**
  * The shape of an IANA time zone name. Not checked against a list, since the phone's list can be
- * newer than the server's. It records where the night was made; times are shown in the viewer's zone.
+ * newer than the server's. It is the zone the night was made in, whose midnight ends its day
+ * (`nightIsPast`); times are shown in the viewer's zone.
  */
 export const timeZoneSchema = z
   .string()
@@ -96,6 +102,38 @@ export const nightDetailSchema = nightSummarySchema.extend({
   canDelete: z.boolean(),
 })
 export type NightDetail = z.infer<typeof nightDetailSchema>
+
+/**
+ * Whether a night is over, and so listed under Past (FR-GN-5). A night has no end time, so it lasts to
+ * the end of the calendar day it starts on in its own zone, whatever zone it is viewed from. Compares
+ * the date there now with the date it started on, so days of 23 or 25 hours, and days with no midnight,
+ * need no special case. This is the only statement of the rule.
+ */
+export function nightIsPast({ startsAt, timeZone }: { startsAt: string; timeZone: string }, now: Date): boolean {
+  const start = new Date(startsAt)
+  if (now <= start) return false
+  if (startsAt < certainlyPastBefore(now)) return true
+  const day = calendarDay(timeZone)
+  return day.format(now) !== day.format(start)
+}
+
+/**
+ * A start before which every night is past, so a query can leave those out without knowing zones. It
+ * only narrows: `nightIsPast` decides for the rest.
+ */
+export function certainlyPastBefore(now: Date): string {
+  return new Date(now.getTime() - NIGHT_LIMITS.longestDayHours * 3_600_000).toISOString()
+}
+
+/** Writes the calendar date in a zone, or in UTC when this runtime does not know the zone. */
+function calendarDay(timeZone: string): Intl.DateTimeFormat {
+  const date = { year: 'numeric', month: 'numeric', day: 'numeric' } as const
+  try {
+    return new Intl.DateTimeFormat('en-US', { ...date, timeZone })
+  } catch {
+    return new Intl.DateTimeFormat('en-US', { ...date, timeZone: 'UTC' })
+  }
+}
 
 /**
  * The latest start a night can have and still be purged at `now`: every night that started at or

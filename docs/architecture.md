@@ -71,10 +71,15 @@ Any member can plan a night in their group and becomes its organiser. The organi
 admins can edit its start and location, or cancel it: a cancelled night stays in the lists, marked, and
 cannot be edited or brought back. Only a group admin can delete a night outright. A start must be still
 to come when the night is made or moved; an unchanged start may have passed, so the place can be
-corrected during the night. A night is upcoming until its start time and past from then on.
+corrected during the night.
 
-Starts are stored in UTC and shown in the viewer's own zone (`nightTime` in
-`packages/core/src/nights.ts`); the zone of the player who made the night is kept with it. The
+A night has no end time, so it stays in Upcoming to the end of the calendar day it starts on and is in
+Past from the following midnight. That is midnight in the night's own zone (the zone of the device it
+was made on, kept with it), so it moves for every member at the same moment, wherever they are.
+`nightIsPast` in `packages/core/src/nights.ts` is the one statement of this rule. `GET /nights` narrows
+by start time in SQL and applies it to what is left. A zone the server does not know is read as UTC.
+
+Starts are stored in UTC and shown in the viewer's own zone (`nightTime` in the same file). The
 location is free text of up to 200 characters. While it is typed, the form offers up to 10 of the
 group's own earlier locations that start with the same letters, latest first, cancelled nights
 included. Upper and lower case match for the letters A to Z only.
@@ -135,7 +140,7 @@ An index on `memberships (player_id)` for current members serves the "my groups"
 | `id TEXT PRIMARY KEY` | The client's UUIDv4 |
 | `group_id`, `organiser_id` | The group, and the player who made the night |
 | `starts_at_utc` | A `CHECK` holds it to the millisecond UTC form, because the lists and the purge compare it as text |
-| `tz` | The IANA zone of the organiser's device when the night was made |
+| `tz` | The IANA zone of the organiser's device when the night was made; its midnight ends the night's day |
 | `location` | 1 to 200 characters |
 | `status` | `open`, `locked` or `cancelled` |
 | `created_at`, `updated_at` | |

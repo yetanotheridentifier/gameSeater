@@ -4,6 +4,8 @@ import { API_LIMITS } from './limits.ts'
 import {
   createNightBodySchema,
   locationSchema,
+  NIGHT_LIMITS,
+  nightIsPast,
   nightLink,
   nightListQuerySchema,
   nightTime,
@@ -15,6 +17,60 @@ import {
 } from './nights.ts'
 
 const NIGHT_ID = '3f2a91c4-5b6d-4e7f-8a9b-0c1d2e3f4a5b'
+
+describe('nightIsPast', () => {
+  const past = (startsAt: string, timeZone: string, now: number) => nightIsPast({ startsAt, timeZone }, new Date(now))
+
+  it.each([
+    ['an evening', 'Europe/London', '2027-01-07T19:00:00.000Z', '2027-01-08T00:00:00.000Z'],
+    ['an evening in summer time', 'Europe/London', '2027-07-01T18:00:00.000Z', '2027-07-01T23:00:00.000Z'],
+    ['a start at 00:00', 'Europe/London', '2027-01-07T00:00:00.000Z', '2027-01-08T00:00:00.000Z'],
+    ['a start at 23:59', 'Europe/London', '2027-01-07T23:59:00.000Z', '2027-01-08T00:00:00.000Z'],
+    ['all of a 23-hour day', 'Europe/London', '2027-03-28T00:00:00.000Z', '2027-03-28T23:00:00.000Z'],
+    ['all of a 25-hour day', 'Europe/London', '2027-10-30T23:00:00.000Z', '2027-11-01T00:00:00.000Z'],
+    ['14 hours ahead of UTC', 'Pacific/Kiritimati', '2027-01-07T05:00:00.000Z', '2027-01-07T10:00:00.000Z'],
+    ['11 hours behind UTC', 'Pacific/Pago_Pago', '2027-01-08T06:00:00.000Z', '2027-01-08T11:00:00.000Z'],
+    // Clocks go from 23:59 straight to 01:00, so the next day has no midnight.
+    ['a day followed by no midnight', 'Africa/Cairo', '2027-04-29T17:00:00.000Z', '2027-04-29T22:00:00.000Z'],
+    // Clocks go back at 24:00, so 23:00 to 23:59 happens twice before the day ends.
+    ['a day whose last hour repeats', 'America/Santiago', '2027-04-03T22:00:00.000Z', '2027-04-04T04:00:00.000Z'],
+    // Samoa skipped 30 December 2011 altogether.
+    ['a day followed by one that never was', 'Pacific/Apia', '2011-12-30T05:00:00.000Z', '2011-12-30T10:00:00.000Z'],
+    // The server may not know a zone the organiser's device does.
+    ['an unknown zone, read as UTC', 'Mars/Olympus_Mons', '2027-01-07T19:00:00.000Z', '2027-01-08T00:00:00.000Z'],
+  ])('keeps a night upcoming to the end of its day: %s', (_case, timeZone, startsAt, becomesPast) => {
+    expect(past(startsAt, timeZone, Date.parse(startsAt))).toBe(false)
+    expect(past(startsAt, timeZone, Date.parse(becomesPast) - 1)).toBe(false)
+    expect(past(startsAt, timeZone, Date.parse(becomesPast))).toBe(true)
+  })
+
+  it('goes by the day where the night is, not where it is viewed', () => {
+    const startsAt = '2027-01-07T19:00:00.000Z'
+    expect(nightTime(startsAt, 'Asia/Tokyo').date).toBe('Fri 8 Jan')
+    // Midnight has passed in Tokyo, but not in London, where the night is.
+    expect(past(startsAt, 'Europe/London', Date.parse('2027-01-07T20:00:00.000Z'))).toBe(false)
+    // Midnight has passed in London, but it is still 7 January in New York.
+    expect(past(startsAt, 'Europe/London', Date.parse('2027-01-08T00:30:00.000Z'))).toBe(true)
+  })
+
+  it('is never past before it starts, always past after the longest day, and never upcoming again', () => {
+    const zones = ['Europe/London', 'Pacific/Kiritimati', 'Pacific/Pago_Pago', 'Africa/Cairo', 'America/Santiago', 'Australia/Lord_Howe']
+    const longest = NIGHT_LIMITS.longestDayHours * 3_600_000
+    const start = fc.integer({ min: Date.UTC(2026, 0, 1), max: Date.UTC(2036, 0, 1) })
+    const wait = fc.integer({ min: 0, max: longest })
+    fc.assert(
+      fc.property(fc.constantFrom(...zones), start, wait, wait, (timeZone, at, one, other) => {
+        const startsAt = new Date(at).toISOString()
+        const [sooner, later] = [Math.min(one, other), Math.max(one, other)]
+        expect(past(startsAt, timeZone, at - sooner)).toBe(false)
+        expect(past(startsAt, timeZone, at + longest)).toBe(true)
+        if (past(startsAt, timeZone, at + sooner)) expect(past(startsAt, timeZone, at + later)).toBe(true)
+        // Even without the shortcut for old nights, no day in use comes near the longest allowed for.
+        expect(past(startsAt, timeZone, at + 26 * 3_600_000)).toBe(true)
+      }),
+    )
+  })
+})
 
 describe('purgeCutoff', () => {
   /** Whether a night that started at `startsAt` is due at `now`. */

@@ -7,10 +7,12 @@
  * or not the night exists.
  */
 import {
+  certainlyPastBefore,
   createNightBodySchema,
   locationQuerySchema,
   NIGHT_LIMITS,
   nightIdSchema,
+  nightIsPast,
   nightListQuerySchema,
   purgeCutoff,
   updateNightBodySchema,
@@ -74,22 +76,28 @@ async function answerNight(c: Context<NightsEnv>, nightId: string, status: 200 |
 
 const invalidQuery = (c: Context) => c.json({ error: 'invalid-query' }, 400)
 
-/** The caller's nights across their groups (S5): upcoming, soonest first, or past, latest first. */
+/**
+ * The caller's nights across their groups (S5): upcoming, soonest first, or past, latest first. When a
+ * night becomes past depends on midnight in its own zone, which SQLite cannot work out, so the query
+ * narrows by start time and `nightIsPast` settles the nights that started in the last two days.
+ */
 nights.get('/nights', requirePlayer, async c => {
   const which = nightListQuerySchema.safeParse(c.req.query())
   if (!which.success) return invalidQuery(c)
-  const when =
-    which.data === 'upcoming'
-      ? 'n.starts_at_utc >= ? ORDER BY n.starts_at_utc'
-      : 'n.starts_at_utc < ? ORDER BY n.starts_at_utc DESC'
+  const at = new Date()
+  const past = which.data === 'past'
+  const when = past
+    ? 'n.starts_at_utc < ? ORDER BY n.starts_at_utc DESC'
+    : 'n.starts_at_utc >= ? ORDER BY n.starts_at_utc'
   const { results } = await c.env.DB.prepare(
-    `SELECT ${SUMMARY_COLUMNS} FROM memberships m
+    `SELECT ${SUMMARY_COLUMNS}, n.tz FROM memberships m
      JOIN groups g ON g.id = m.group_id JOIN nights n ON n.group_id = m.group_id
      WHERE m.player_id = ? AND m.removed_at IS NULL AND ${when}, n.id`,
   )
-    .bind(c.var.player.id, now())
-    .all<SummaryRow>()
-  return c.json(results.map(summary) satisfies NightSummary[])
+    .bind(c.var.player.id, past ? at.toISOString() : certainlyPastBefore(at))
+    .all<SummaryRow & { tz: string }>()
+  const listed = results.filter(row => nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, at) === past)
+  return c.json(listed.map(summary) satisfies NightSummary[])
 })
 
 /**

@@ -56,16 +56,28 @@ const list = async (player: Player, query = '') =>
   (await (await get(player, `/nights${query}`)).json()) as NightSummary[]
 
 /** Writes a night straight into D1, for start times the API refuses. */
-async function insertNight(startsAt: string, { location = 'The Dice Box', status = 'open' } = {}): Promise<string> {
+async function insertNight(
+  startsAt: string,
+  { location = 'The Dice Box', status = 'open', timeZone = 'Europe/London' } = {},
+): Promise<string> {
   const id = crypto.randomUUID()
   await (await db())
     .prepare(
       `INSERT INTO nights (id, group_id, organiser_id, starts_at_utc, tz, location, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'Europe/London', ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(id, group.groupId, sam.id, startsAt, location, status, startsAt, startsAt)
+    .bind(id, group.groupId, sam.id, startsAt, timeZone, location, status, startsAt, startsAt)
     .run()
   return id
+}
+
+/** A zone where the clock now says `hour` and some minutes, so a test can choose which side of midnight it is on. */
+function zoneAtHour(hour: number): string {
+  let ahead = hour - new Date().getUTCHours()
+  if (ahead < -11) ahead += 24
+  if (ahead > 12) ahead -= 24
+  // The sign in these names is the POSIX one: Etc/GMT-3 is 3 hours ahead of UTC.
+  return ahead > 0 ? `Etc/GMT-${ahead}` : `Etc/GMT+${-ahead}`
 }
 
 describe('POST /groups/:groupId/nights', () => {
@@ -133,7 +145,7 @@ describe('GET /nights', () => {
     const later = await createNight(worker.fetch, sam, group.groupId, { startsAt: fromNow(72) })
     const sooner = await createNight(worker.fetch, other.admin, other.groupId, { startsAt: fromNow(24) })
     await createNight(worker.fetch, strangers.admin, strangers.groupId)
-    await insertNight(fromNow(-1))
+    await insertNight(fromNow(-72))
     await patch(sam, later, { cancel: true })
 
     const nights = await list(sam)
@@ -145,10 +157,30 @@ describe('GET /nights', () => {
   })
 
   it('lists past nights with to=now, latest first', async () => {
-    const older = await insertNight(fromNow(-48))
-    const newer = await insertNight(fromNow(-1))
+    const older = await insertNight(fromNow(-96))
+    const newer = await insertNight(fromNow(-72))
     await createNight(worker.fetch, sam, group.groupId)
     expect((await list(sam, '?to=now')).map(({ id }) => id)).toEqual([newer, older])
+  })
+
+  it('keeps a night that has started in upcoming until midnight in its own zone, then lists it as past', async () => {
+    const startsAt = fromNow(-1)
+    // An hour ago is earlier today where it is now noon, and yesterday where it is now just past midnight.
+    const today = await insertNight(startsAt, { timeZone: zoneAtHour(12) })
+    const yesterday = await insertNight(startsAt, { timeZone: zoneAtHour(0) })
+    const tomorrow = await createNight(worker.fetch, sam, group.groupId, { startsAt: fromNow(24) })
+    const lastWeek = await insertNight(fromNow(-168))
+    expect((await list(sam)).map(({ id }) => id)).toEqual([today, tomorrow])
+    expect((await list(sam, '?to=now')).map(({ id }) => id)).toEqual([yesterday, lastWeek])
+  })
+
+  it('still lists every night when one was made in a zone the server does not know', async () => {
+    const id = crypto.randomUUID()
+    expect((await create(sam, night({ id, timeZone: 'Mars/Olympus_Mons', startsAt: fromNow(48) }))).status).toBe(201)
+    // Started just now, so only its zone can say which list it is in.
+    const started = await insertNight(fromNow(-0.001), { timeZone: 'Mars/Olympus_Mons' })
+    const both = [...(await list(sam)), ...(await list(sam, '?to=now'))].map(night => night.id)
+    expect(both.sort()).toEqual([id, started].sort())
   })
 
   it('refuses any other query', async () => {
@@ -229,11 +261,12 @@ describe('PATCH /nights/:nightId', () => {
 
   it('refuses to move a night into the past, but lets the place be corrected once it has started', async () => {
     const startsAt = fromNow(-1)
-    const id = await insertNight(startsAt)
+    const id = await insertNight(startsAt, { timeZone: zoneAtHour(12) })
     expect((await patch(sam, id, { startsAt: fromNow(-2), location: 'The Dice Box' })).status).toBe(400)
     const corrected = await patch(sam, id, { startsAt, location: 'The Cardboard Café' })
     expect(corrected.status).toBe(200)
     expect(await corrected.json()).toMatchObject({ startsAt, location: 'The Cardboard Café' })
+    expect(await list(sam)).toMatchObject([{ id, startsAt, location: 'The Cardboard Café' }])
   })
 
   it('gives another member 403 for cancelling as well as editing, and changes nothing', async () => {
