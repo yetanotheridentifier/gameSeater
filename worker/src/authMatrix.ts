@@ -219,12 +219,12 @@ export const matrix: readonly MatrixRow[] = [
     }),
   },
   {
-    // Everyone's rankings are for the night's organiser alone (FR-RP-6, NFR-5): an admin who does not
-    // organise the night is refused like any other member.
+    // Everyone's rankings are for the night's organiser and group admins (FR-RP-6, NFR-5); another member
+    // can see the night, so is told 403.
     method: 'GET',
     path: '/nights/:nightId/responses',
     access: 'members',
-    expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 200, admin: 403, removedMember: 404 },
+    expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 200, admin: 200, removedMember: 404 },
   },
 ]
 

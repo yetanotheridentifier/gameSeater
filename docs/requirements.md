@@ -64,12 +64,12 @@ Both groups share one app, but every night belongs to a group, and only members 
 
 | ID | Requirement | MVP |
 | --- | --- | --- |
-| FR-RP-1 | Each member sets attendance per night: Yes, Maybe or No. Choosing Maybe shows: “Maybe players are seated after Yes players, and your choices count for less.” | Yes |
+| FR-RP-1 | Each member sets attendance per night: Yes, Maybe or No. Choosing Maybe shows: “As a Maybe, you’re seated after everyone who said Yes.” | Yes |
 | FR-RP-2 | Yes and Maybe players rank the games they would play: 1 = most wanted, then 2, 3 and so on, with no ties and no gaps. Unranked games mean “would rather not”. | Yes |
 | FR-RP-3 | Ranking is drag-to-order on mobile, with tap-to-add from the unranked list. | Yes |
 | FR-RP-4 | Each ranked game has a “Can teach” checkbox, with the hint “Tick if you know the rules well enough to explain them”. | Yes |
 | FR-RP-5 | Responses can change until the organiser locks the night. | Yes |
-| FR-RP-6 | The night view shows attendees (Yes and Maybe separately) and, per game, how many ranked it and how many can teach. Individual ranks are visible only to the player and the organiser. | Yes |
+| FR-RP-6 | The night view shows attendees (Yes and Maybe separately) and, per game, how many ranked it and how many Yes players can teach it. Individual ranks are visible only to the player, the organiser and group admins. | Yes |
 
 ### Table planning (TP)
 
@@ -102,7 +102,7 @@ Table 2: Cascadia (3)
 | NFR-2 | Platform | Installable PWA; works on current iOS Safari, Android Chrome and desktop browsers. Mobile-first layout. |
 | NFR-3 | Offline | App shell and last-fetched nights load offline, marked as possibly stale. Writes need a connection and say so clearly. |
 | NFR-4 | Performance | Night list loads in under 1 s on 4G after first visit. Table plan for 30 players and 15 games solves in under 2 s on a mid-range phone. |
-| NFR-5 | Privacy | Store only display names. No tracking cookies. Individual ranks visible only to their owner and the organiser. Players can delete themselves. |
+| NFR-5 | Privacy | Store only display names. No tracking cookies. Individual ranks visible only to their owner, the organiser and group admins. Players can delete themselves. |
 | NFR-6 | Abuse | Server rate-limits writes per IP and per player, caps text lengths, and rejects edits without the right device secret. |
 | NFR-7 | Integrity | Responses and plans are saved atomically; the last write wins per player and per night, with server timestamps. |
 | NFR-8 | Time | Store start times as UTC with the creator’s IANA time zone; display in local time. |
@@ -177,7 +177,7 @@ Location suggestions come from `SELECT DISTINCT location FROM nights` filtered b
 | `POST /groups/:id/nights` | Member | Create a night |
 | `PATCH /nights/:id` | Organiser or admin | Edit, lock, unlock, cancel |
 | `GET /nights/:id` | Member | Night, suggestions, attendee names, per-game rank and teacher counts |
-| `GET /nights/:id/responses` | Organiser | Full preferences, for the optimiser |
+| `GET /nights/:id/responses` | Organiser or admin | Full preferences, for the optimiser |
 | `POST /nights/:id/suggestions` | Member | Add a game |
 | `PATCH /suggestions/:id` | Suggester; admin to withdraw only | Edit or withdraw |
 | `PUT /nights/:id/my-response` | Member (self) | Attendance plus the full ranked list, in one transaction |
