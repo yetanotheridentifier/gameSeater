@@ -107,6 +107,19 @@ export async function createNight(
   return id
 }
 
+/** A game on the night for 4 players, suggested by `suggester`, a member; answers its ID. */
+export async function createSuggestion(
+  fetch: TestWorker['fetch'],
+  suggester: Player,
+  nightId: string,
+  name = 'Catan',
+): Promise<string> {
+  const id = crypto.randomUUID()
+  const response = await send(fetch, 'POST', `/nights/${nightId}/suggestions`, suggester, { id, name, preferredPlayers: 4 })
+  if (response.status !== 201) throw new Error(`creating a test suggestion gave ${response.status}`)
+  return id
+}
+
 /** Joins `player` to the group with `code`, failing the test if the join is refused. */
 export async function join(fetch: TestWorker['fetch'], player: Player, groupId: string, code: string): Promise<void> {
   const response = await send(fetch, 'POST', '/groups/join', player, { groupId, code })

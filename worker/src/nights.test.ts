@@ -92,6 +92,8 @@ describe('POST /groups/:groupId/nights', () => {
       startsAt: body.startsAt,
       location: 'The Dice Box',
       status: 'open',
+      suggestions: [],
+      canSuggest: true,
       canEdit: true,
       canDelete: false,
     } satisfies NightDetail)

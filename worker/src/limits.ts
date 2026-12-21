@@ -54,9 +54,9 @@ export async function playerMayWrite(env: Env, playerId: string): Promise<boolea
 /**
  * Whether a count cap is reached, so one more item would pass it. `count` is a prepared statement
  * answering one row with a `count` column, such as
- * `SELECT COUNT(*) AS count FROM suggestions WHERE night_id = ?`. The check and the insert that
- * follows are two statements, so two requests racing for the last place can both get in: the cap
- * bounds abuse, not an exact total.
+ * `SELECT COUNT(*) AS count FROM suggestions WHERE night_id = ?`. On its own it bounds abuse, not an
+ * exact total, since two requests can both pass it before either inserts. Where the total must hold,
+ * the insert carries the same count (suggestions.ts), and this only says why it added nothing.
  */
 export async function capReached(count: D1PreparedStatement, cap: number): Promise<boolean> {
   const row = await count.first<{ count: number }>()

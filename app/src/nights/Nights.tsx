@@ -17,6 +17,9 @@ export type NightsApi = Pick<
   | 'cancelNight'
   | 'deleteNight'
   | 'listLocations'
+  | 'suggestGame'
+  | 'editGame'
+  | 'withdrawGame'
 >
 
 type Props = {

@@ -7,8 +7,8 @@ flow of a request.
 
 | Package | Holds |
 | --- | --- |
-| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the group and night schemas (`groups.ts`, `nights.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
-| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts`, `src/groups.ts` and `src/nights.ts` hold the endpoints, and `src/index.ts` also runs the daily purge of old nights; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
+| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the group, night and suggestion schemas (`groups.ts`, `nights.ts`, `suggestions.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
+| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts`, `src/groups.ts`, `src/nights.ts` and `src/suggestions.ts` hold the endpoints, and `src/index.ts` also runs the daily purge of old nights; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
 | `app` | The PWA. `src/api.ts` is the only module that calls the Worker; `src/player.ts` keeps this device's identity in localStorage; screens live under `src/onboarding/`, `src/nights/`, `src/groups/` and `src/me/`, shared states under `src/states/`, sheets and dialogs in `src/dialogs.tsx`; `src/TurnstileWidget.tsx` renders Cloudflare's widget |
 
 ## Identity
@@ -31,8 +31,9 @@ and secret, which the server accepts as the same registration.
 Display names are 2 to 24 characters after tidying (composed to NFC, trimmed, runs of spaces made one):
 letters and digits of any script with their accents, spaces, and `.`, `'`, `’` and `-`. Two names are
 the same name when their name keys match: lower-cased, with everything but letters and digits removed
-(`nameKey` in `packages/core/src/identity.ts`, which suggestions will use too). A matching name is a
-warning, never a refusal (FR-ID-3). The welcome screen shows it when it knows the group being joined
+(`nameKey` in `packages/core/src/identity.ts`, which game names use too). A name with no letter or
+digit keeps its punctuation, so two of those match only when they are the same. A matching player name
+is a warning, never a refusal (FR-ID-3). The welcome screen shows it when it knows the group being joined
 (`Welcome`'s `group` prop), which the invite flow fills from `POST /groups/invite`.
 
 ## Groups
@@ -94,6 +95,37 @@ as they do for a night that never existed or has been deleted.
 The client makes the night's ID when the New night form opens and sends the same one on every try, so
 a retry after a lost answer finds the night already made.
 
+## Game suggestions
+
+Any member suggests a game for a night that is open and not past (`canSuggest`): not one that is locked,
+cancelled or over by `nightIsPast`. While that holds, the player who suggested a game can edit or
+withdraw it. Nobody else can, the organiser and group admins included, so a game whose suggester has
+left the group stays on the night. A past, locked or cancelled night keeps its games as they are.
+
+A suggestion says how many players the game is best with ("Best"), 2 to 30, and may set a min and a
+max around it. One that is not set is automatic: it is stored as `NULL` and follows Best, one either
+side and never outside 2 to 30 (`playerRange` in `packages/core/src/suggestions.ts`, the one statement
+of the defaults). Anything that needs the counts, the optimiser's input included, takes them from there.
+
+A night holds one game of each name (FR-GS-3), compared by `nameKey`: case, spaces, punctuation and
+signs such as ™ do not count, in any script; accents do, so "Café" is not "Cafe". The form compares what is typed
+with the night's games and, on a match, offers "Rank it instead", which closes the form and shows that
+game in the list. The server refuses a duplicate the form could not know about, and the app then
+reloads the night, so the same prompt appears.
+
+Both rules hold against requests that arrive together, because the database applies them: a unique
+index holds names, and the insert statement itself counts the night's games and checks its status.
+
+**Withdrawing is a soft delete**: it sets `withdrawn_at` and keeps the row.
+
+- A saved table plan refers to games by ID and plans are kept as history, so a game withdrawn after a
+  night is unlocked again must still have a name to show.
+- The spec counts soft deletes among its controls against vandalism.
+- The unique index covers live games only, so the name is free at once, for anyone, under a new ID.
+- The cost is that every query that lists, counts or changes games must say `withdrawn_at IS NULL`, and
+  that anything tied to a live game does not go by itself: a cascade fires only when the night is
+  deleted, so whatever refers to a suggestion is removed by the statement that withdraws it.
+
 ## Data model
 
 D1 is SQLite. Tables are `STRICT`, times are UTC as ISO 8601 text with milliseconds (what
@@ -149,6 +181,22 @@ An index on `(group_id, starts_at_utc)` serves the lists and the location sugges
 refers to `nights` must say `ON DELETE CASCADE`, so that deleting a night, by hand or by the purge,
 takes everything about it; `worker/src/nights.test.ts` fails on a table that does not.
 
+### `suggestions` (`worker/migrations/0005_suggestions.sql`)
+
+| Column | Notes |
+| --- | --- |
+| `id TEXT PRIMARY KEY` | The client's UUIDv4 |
+| `night_id` | The night, `ON DELETE CASCADE` |
+| `name`, `name_key` | 1 to 200 characters as typed, and what `nameKey` makes of it, never empty |
+| `preferred_players` | Best, 2 to 30 |
+| `min_players`, `max_players` | `NULL` while automatic; otherwise a `CHECK` keeps min ≤ Best ≤ max |
+| `suggested_by`, `created_at` | The night lists its games by `created_at`, then `id` |
+| `withdrawn_at` | `NULL` while the game is live |
+
+A unique index on `(night_id, name_key)` covers live games only; a second on `(night_id, created_at, id)`
+serves the list and the cascade. The spec's `bgg_id` column is not there: it comes with the
+BoardGameGeek search.
+
 ## API
 
 Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`, see
@@ -168,14 +216,16 @@ Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`
 | `PATCH /groups/:groupId` | Admins | One of `{ "name" }`, `{ "rotateCode": true }`, `{ "removeMember": playerId }`, `{ "makeAdmin": playerId }` | 200 with the group, or `{ "group", "joinCode" }` after a rotation; 403 for a member who is not an admin; 404 when the target is not a member; 409 `last-admin` when the last admin removes themself while others remain |
 | `POST /groups/:groupId/leave` | Members | | 204; 409 `last-admin` as above |
 | `GET /nights` | Any player | | 200 `[{ "id", "groupId", "groupName", "startsAt", "location", "status" }]` across the caller's groups: upcoming, soonest first (no query, or `?from=now`), or past, latest first (`?to=now`); 400 `invalid-query` for any other query |
-| `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }` | 201 with the night (a list entry plus `canEdit` and `canDelete`); 200 when the same player retries the same night; 400 `starts-in-past`; 409 `id-taken` |
+| `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }` | 201 with the night: a list entry plus `canEdit`, `canDelete`, `canSuggest` and `"suggestions": [{ "id", "name", "preferredPlayers", "minPlayers", "maxPlayers", "canEdit" }]`, oldest first, with a `null` min or max for an automatic one; 200 when the same player retries the same night; 400 `starts-in-past`; 409 `id-taken` |
 | `GET /groups/:groupId/locations?q=` | Members | | 200 with up to 10 locations as strings; 400 `invalid-query` |
 | `GET /nights/:nightId` | Members of its group | | 200 with the night |
 | `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }`, or `{ "cancel": true }` | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night |
 | `DELETE /nights/:nightId` | Group admins | | 204; 403 for another member, the organiser included |
+| `POST /nights/:nightId/suggestions` | Members of its group | `{ "id", "name", "preferredPlayers" }`, and optionally `"minPlayers"` and `"maxPlayers"` (missing or `null` for automatic) | 201 with the night; 200 when the same player retries the same suggestion; 409 `duplicate`, `cap-reached` (30 on the night), `night-closed` or `id-taken` |
+| `PATCH /suggestions/:suggestionId` | The suggester | The same fields without the ID, all replaced, or `{ "withdraw": true }` | 200 with the night, also when it is already withdrawn; 403 for any other member; 404 for editing a withdrawn game; 409 `duplicate` or `night-closed` |
 
-Every `/groups/:groupId` and `/nights/:nightId` path answers 404 to a non-member, a removed member and
-an unknown group or night alike.
+Every `/groups/:groupId`, `/nights/:nightId` and `/suggestions/:suggestionId` path answers 404 to a
+non-member, a removed member and an unknown group, night or suggestion alike.
 
 No response carries the secret or its hash. Every endpoint can also answer:
 
@@ -196,8 +246,8 @@ something) and enables Continue once it has a token; after a failed registration
 for a fresh one, since a token is spent once checked.
 
 Count caps such as 30 suggestions a night (`API_LIMITS.suggestionsPerNight`) use `capReached` in
-`worker/src/limits.ts`, which the endpoint that owns the table calls before inserting; it answers 409
-`cap-reached` (`capReachedResponse`).
+`worker/src/limits.ts` and answer 409 `cap-reached` (`capReachedResponse`). For suggestions the insert
+carries the count itself, and `capReached` then says why it added nothing.
 
 ## Request flow
 

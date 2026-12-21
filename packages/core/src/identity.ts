@@ -4,6 +4,7 @@
  * with these same schemas.
  */
 import { z } from 'zod'
+import { API_LIMITS } from './limits.ts'
 
 // See optimiser/schema.ts: Zod must not probe for `new Function` under the app's CSP.
 z.config({ jitless: true })
@@ -40,6 +41,19 @@ export function tidyText(text: string): string {
   return text.normalize('NFC').trim().replace(/ +/g, ' ')
 }
 
+/**
+ * One line of free text that other members read, such as a location or a game's name: tidied, then 1
+ * to `API_LIMITS.textFieldMax` characters, all matched by `allowed`.
+ */
+export const freeTextSchema = (allowed: RegExp, message: string) =>
+  z
+    .string()
+    .max(API_LIMITS.textFieldMax)
+    .transform(tidyText)
+    .refine(text => allowed.test(text), message)
+    // Again after tidying: composing can lengthen a few rare characters.
+    .refine(text => text.length <= API_LIMITS.textFieldMax, `use up to ${API_LIMITS.textFieldMax} characters`)
+
 /** A display name: tidied, then 2 to 24 characters from the allowed set. */
 export const displayNameSchema = z
   .string()
@@ -71,13 +85,12 @@ export type PlayerView = z.infer<typeof playerViewSchema>
 
 /**
  * The key two names are compared by: composed (NFC), lower-cased, and with everything but letters and
- * digits removed, so "Sam K." and "sam k" are one name. Accents are kept ("Zoë" is not "Zoe").
+ * digits removed, so "Sam K." and "sam k" are one name. Accents are kept ("Zoë" is not "Zoe"). A name
+ * with no letter or digit keeps its punctuation, so "!!!" and "???" are two names, not one empty key.
  */
 export function nameKey(name: string): string {
-  return name
-    .normalize('NFC')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}]/gu, '')
+  const lower = name.normalize('NFC').toLowerCase()
+  return lower.replace(/[^\p{L}\p{M}\p{N}]/gu, '') || lower.replace(/\s/g, '')
 }
 
 /** The first of `others` that matches `name` by name key, if any (FR-ID-3: warn, but allow). */

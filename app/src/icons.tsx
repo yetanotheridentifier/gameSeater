@@ -80,6 +80,26 @@ export const Calendar = ({ size }: { size?: number }) => (
   </Icon>
 )
 
+/** A die showing five. */
+export const Dice = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="3" y="3" width="18" height="18" rx="4" />
+    <path d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01" />
+  </Icon>
+)
+
+export const Minus = () => (
+  <Icon size={20}>
+    <path d="M5 12h14" />
+  </Icon>
+)
+
+export const Plus = () => (
+  <Icon size={20}>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+)
+
 export const Users = ({ size }: { size?: number }) => (
   <Icon size={size}>
     <circle cx="9" cy="8" r="4" />

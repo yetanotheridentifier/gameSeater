@@ -24,5 +24,8 @@ export const scrim = 'fixed inset-0 bg-black/40'
 export const sheetAction = (tone: 'accent' | 'warning') =>
   `flex min-h-row-height w-full items-center justify-center gap-2 border-t border-separator text-body focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:opacity-50 ${tone === 'accent' ? 'text-accent' : 'text-warning'}`
 
+/** A destructive action that stands alone at the foot of a sheet or screen, such as Cancel night. */
+export const footerAction = `flex min-h-touch-min w-full items-center justify-center gap-2 rounded-md bg-surface text-body text-warning ${focusRing}`
+
 /** The message a failed save leaves: dark on light, light on dark. */
 export const toast = 'flex min-h-touch-min items-center rounded-md bg-ink px-4 py-1 text-callout text-bg'

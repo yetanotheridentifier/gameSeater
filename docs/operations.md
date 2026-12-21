@@ -67,7 +67,7 @@ spec's target of under 2 s on a mid-range phone.
 
 D1 migrations are the numbered SQL files in `worker/migrations/` (`0001_baseline.sql`, and so on),
 applied in order and recorded in each database's `d1_migrations` table. `0001_baseline.sql` creates no
-tables; `0002_players.sql`, `0003_groups.sql` and `0004_nights.sql` create the app's. The data model is in `docs/architecture.md`.
+tables; the later ones create the app's. The data model is in `docs/architecture.md`.
 
 - Add one with `npx wrangler d1 migrations create DB <name>` in `worker/`, and never edit one that has
   been applied anywhere.
@@ -140,6 +140,10 @@ These codes too are public test values for local databases only.
 
 `0003_nights.sql` loads one night (`...000000000201`) in Thursday Games, organised by Jim B at The Dice
 Box. It is always upcoming: it starts at 19:00 UTC on the first Thursday after the day the seed is run.
+
+`0004_suggestions.sql` loads the six games the night design shows for that night, suggested by five of
+its group's members (Jim B suggested Brass: Birmingham and Codenames). Seeding again restores any that
+were edited or withdrawn.
 
 To use the app as one of them, set the player in the browser's localStorage under
 `gameseater.player`, for example

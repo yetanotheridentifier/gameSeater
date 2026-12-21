@@ -5,8 +5,9 @@
  */
 import { z } from 'zod'
 import { groupIdSchema, groupNameSchema } from './groups.ts'
-import { playerIdSchema, tidyText } from './identity.ts'
+import { freeTextSchema, playerIdSchema, tidyText } from './identity.ts'
 import { API_LIMITS } from './limits.ts'
+import { suggestionSchema } from './suggestions.ts'
 
 export const NIGHT_LIMITS = Object.freeze({
   /** A night is kept for this many calendar months after it starts, then purged (requirements.md). */
@@ -45,13 +46,7 @@ export const timeZoneSchema = z
 const LOCATION_CHARACTERS = /^[\p{L}\p{M}\p{N}\p{P}+ ]+$/u
 
 /** Where a night is (FR-GN-2): tidied like a name, then 1 to 200 characters from the allowed set. */
-export const locationSchema = z
-  .string()
-  .max(API_LIMITS.textFieldMax)
-  .transform(tidyText)
-  .refine(location => LOCATION_CHARACTERS.test(location), 'use letters, digits, spaces and punctuation')
-  // Again after tidying: composing can lengthen a few rare characters.
-  .refine(location => location.length <= API_LIMITS.textFieldMax, `use up to ${API_LIMITS.textFieldMax} characters`)
+export const locationSchema = freeTextSchema(LOCATION_CHARACTERS, 'use letters, digits, spaces and punctuation')
 
 /** `GET /groups/:groupId/locations`: what has been typed so far. */
 export const locationQuerySchema = z.strictObject({
@@ -94,8 +89,11 @@ export const nightSummarySchema = z.strictObject({
 export type NightSummary = z.infer<typeof nightSummarySchema>
 export const nightListSchema = z.array(nightSummarySchema)
 
-/** A night as the caller sees it (S6), with what they may do to it. */
+/** A night as the caller sees it (S6): its games, oldest suggestion first, and what the caller may do. */
 export const nightDetailSchema = nightSummarySchema.extend({
+  suggestions: z.array(suggestionSchema),
+  /** The night is open and not past, so any member may suggest a game (FR-GS-1). */
+  canSuggest: z.boolean(),
   /** The organiser or a group admin, while the night is not cancelled: they may edit and cancel it. */
   canEdit: z.boolean(),
   /** A group admin: they may delete the night before it is purged. */
