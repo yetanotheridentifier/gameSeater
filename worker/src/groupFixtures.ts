@@ -88,6 +88,25 @@ export async function createGroup(
   return { groupId, joinCode, admin }
 }
 
+/** A night in the group two days from now, organised by `organiser`, a member; answers its ID. */
+export async function createNight(
+  fetch: TestWorker['fetch'],
+  organiser: Player,
+  groupId: string,
+  overrides: { startsAt?: string; location?: string } = {},
+): Promise<string> {
+  const id = crypto.randomUUID()
+  const response = await send(fetch, 'POST', `/groups/${groupId}/nights`, organiser, {
+    id,
+    startsAt: new Date(Date.now() + 48 * 3_600_000).toISOString(),
+    timeZone: 'Europe/London',
+    location: 'The Dice Box',
+    ...overrides,
+  })
+  if (response.status !== 201) throw new Error(`creating a test night gave ${response.status}`)
+  return id
+}
+
 /** Joins `player` to the group with `code`, failing the test if the join is refused. */
 export async function join(fetch: TestWorker['fetch'], player: Player, groupId: string, code: string): Promise<void> {
   const response = await send(fetch, 'POST', '/groups/join', player, { groupId, code })

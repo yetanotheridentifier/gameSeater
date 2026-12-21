@@ -2,7 +2,7 @@ import { Hono, type MiddlewareHandler } from 'hono'
 import { inspectRoutes } from 'hono/dev'
 import { describe, expect, it } from 'vitest'
 import { CALLERS, everyone, fillPath, matrix, matrixProblems, routeCoverage, type MatrixRow } from './authMatrix.ts'
-import app from './index.ts'
+import { app } from './index.ts'
 
 const passThrough: MiddlewareHandler = async (_c, next) => {
   await next()

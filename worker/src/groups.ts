@@ -25,13 +25,13 @@ import { hashSecret, requirePlayer, type PlayerVariables } from './identity.ts'
 import { rateLimited } from './limits.ts'
 import { refuseWithoutTurnstile } from './turnstile.ts'
 
-type MemberVariables = PlayerVariables & { groupId: string; role: Role }
+export type MemberVariables = PlayerVariables & { groupId: string; role: Role }
 type GroupsEnv = { Bindings: Env; Variables: MemberVariables }
 
 export const groups = new Hono<GroupsEnv>()
 
-const now = () => new Date().toISOString()
-const notFound = (c: Context) => c.json({ error: 'not-found' }, 404)
+export const now = () => new Date().toISOString()
+export const notFound = (c: Context) => c.json({ error: 'not-found' }, 404)
 
 /** A new join code: 16 characters from the 32-letter alphabet. 256 is a multiple of 32, so no bias. */
 function newJoinCode(): string {
@@ -221,7 +221,7 @@ groups.post('/groups/join', requirePlayer, async c => {
 })
 
 /** Lets the request through only for a current member of the group in the path; anyone else gets 404. */
-const requireMember: MiddlewareHandler<GroupsEnv> = async (c, next) => {
+export const requireMember: MiddlewareHandler<GroupsEnv> = async (c, next) => {
   const groupId = groupIdSchema.safeParse(c.req.param('groupId'))
   if (!groupId.success) return notFound(c)
   const membership = await c.env.DB.prepare(
