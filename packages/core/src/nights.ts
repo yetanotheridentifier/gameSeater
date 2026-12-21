@@ -5,7 +5,8 @@
  */
 import { z } from 'zod'
 import { groupIdSchema, groupNameSchema } from './groups.ts'
-import { freeTextSchema, playerIdSchema } from './identity.ts'
+import { displayNameSchema, freeTextSchema, playerIdSchema } from './identity.ts'
+import { comingSchema, replySchema } from './responses.ts'
 import { suggestionSchema } from './suggestions.ts'
 
 export const NIGHT_LIMITS = Object.freeze({
@@ -72,21 +73,31 @@ export const nightListQuerySchema = z
 export type NightList = 'upcoming' | 'past'
 
 /** One night in a list (S5). */
-export const nightSummarySchema = z.strictObject({
+export const nightSummarySchema = z.object({
   id: nightIdSchema,
   groupId: groupIdSchema,
   groupName: groupNameSchema,
   startsAt: startsAtSchema,
   location: locationSchema,
   status: z.enum(['open', 'locked', 'cancelled']),
+  /** The caller's own reply, or null before they have replied. */
+  myAttendance: replySchema.nullable(),
 })
 export type NightSummary = z.infer<typeof nightSummarySchema>
 export const nightListSchema = z.array(nightSummarySchema)
 
-/** A night as the caller sees it (S6): its games, oldest suggestion first, and what the caller may do. */
+/**
+ * A night as the caller sees it (S6): who is coming, its games, oldest suggestion first, and what the
+ * caller may do. Of other members' responses it says who is coming and counts, never anyone's ranking
+ * (FR-RP-6).
+ */
 export const nightDetailSchema = nightSummarySchema.extend({
+  /** Members who said Yes, then those who said Maybe. */
+  attendees: z.array(z.object({ displayName: displayNameSchema, attendance: comingSchema })),
+  /** How many members said No. */
+  declined: z.number().int().nonnegative(),
   suggestions: z.array(suggestionSchema),
-  /** The night is open and not past, so any member may suggest a game (FR-GS-1). */
+  /** The night is open and not past, so any member may suggest a game (FR-GS-1) and respond (FR-RP-5). */
   canSuggest: z.boolean(),
   /** The organiser or a group admin, while the night is not cancelled: they may edit and cancel it. */
   canEdit: z.boolean(),

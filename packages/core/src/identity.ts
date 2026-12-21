@@ -84,8 +84,14 @@ export const updatePlayerBodySchema = z.union([
 ])
 export type UpdatePlayerBody = z.infer<typeof updatePlayerBodySchema>
 
-/** What the player endpoints answer with. Never the secret or its hash. */
-export const playerViewSchema = z.strictObject({ id: playerIdSchema, displayName: displayNameSchema })
+/**
+ * What the player endpoints answer with. Never the secret or its hash.
+ *
+ * Every answer schema in this package is a `z.object`, which leaves out fields it does not know, so an
+ * installed app still opens answers from a newer server (answers.test.ts). Request bodies are
+ * `z.strictObject`: the server refuses what it does not know.
+ */
+export const playerViewSchema = z.object({ id: playerIdSchema, displayName: displayNameSchema })
 export type PlayerView = z.infer<typeof playerViewSchema>
 
 /**

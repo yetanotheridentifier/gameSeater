@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { nameKey, playerRange } from '@gameseater/core'
+import { nameKey, playerRange, saveResponseBodySchema } from '@gameseater/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const seedScript = new URL('./seed.mjs', import.meta.url).pathname
@@ -77,6 +77,7 @@ describe('seed runner', () => {
       { name: '0003_groups.sql' },
       { name: '0004_nights.sql' },
       { name: '0005_suggestions.sql' },
+      { name: '0006_responses.sql' },
     ])
   })
 
@@ -211,6 +212,61 @@ describe('seed runner', () => {
        SELECT '00000000-0000-4000-8000-0000000003ff', night_id, 'HEAT', name_key, 2, suggested_by, created_at
        FROM suggestions WHERE name = 'Heat'`,
     )
+    expect(seed('--persist-to', persist).status).toBe(0)
+    expectSeeded()
+  })
+
+  it('loads a response from every member for the seed night, and seeding again restores them', () => {
+    const persist = join(dir, 'state')
+    expect(seed('--persist-to', persist).status).toBe(0)
+    const expectSeeded = () => {
+      // Everyone in Thursday Games has replied, as in docs/design/screens/nights/NightDetail.png.
+      expect(
+        query(
+          persist,
+          `SELECT r.attendance, group_concat(p.display_name, ', ' ORDER BY m.joined_at) AS names
+           FROM responses r JOIN nights n ON n.id = r.night_id JOIN players p ON p.id = r.player_id
+           JOIN memberships m ON m.group_id = n.group_id AND m.player_id = r.player_id AND m.removed_at IS NULL
+           WHERE n.id = '00000000-0000-4000-8000-000000000201' GROUP BY r.attendance ORDER BY r.attendance DESC`,
+        ),
+      ).toEqual([
+        { attendance: 'yes', names: 'Jim B, Sam K, Alex P, Priya R, Chris T, Dan W' },
+        { attendance: 'no', names: 'Gus L' },
+        { attendance: 'maybe', names: 'Ellie M, Fran O' },
+      ])
+
+      const rows = query(
+        persist,
+        `SELECT p.player_id, p.suggestion_id, p.rank, p.can_teach FROM preferences p
+         JOIN suggestions s ON s.id = p.suggestion_id AND s.night_id = p.night_id AND s.withdrawn_at IS NULL
+         ORDER BY p.player_id, p.rank`,
+      ) as { player_id: string; suggestion_id: string; rank: number; can_teach: number }[]
+      const byPlayer = Map.groupBy(rows, row => row.player_id)
+      expect(byPlayer.size).toBe(8)
+      for (const ranked of byPlayer.values()) {
+        const ranking = ranked.map(row => ({ gameId: row.suggestion_id, rank: row.rank, canTeach: row.can_teach === 1 }))
+        expect(saveResponseBodySchema.safeParse({ attendance: 'yes', ranking }).success).toBe(true)
+      }
+
+      expect(
+        query(
+          persist,
+          `SELECT s.name, COUNT(*) AS ranked, SUM(p.can_teach) AS teachers FROM preferences p
+           JOIN suggestions s ON s.id = p.suggestion_id GROUP BY s.id ORDER BY s.created_at`,
+        ),
+      ).toEqual([
+        { name: 'Brass: Birmingham', ranked: 5, teachers: 2 },
+        { name: 'Cascadia', ranked: 4, teachers: 3 },
+        { name: 'Ark Nova', ranked: 3, teachers: 1 },
+        { name: 'Heat', ranked: 3, teachers: 0 },
+        { name: 'Wingspan', ranked: 2, teachers: 2 },
+        { name: 'Codenames', ranked: 2, teachers: 2 },
+      ])
+    }
+    expectSeeded()
+
+    query(persist, "UPDATE responses SET attendance = 'no'")
+    query(persist, 'DELETE FROM preferences WHERE rank = 1')
     expect(seed('--persist-to', persist).status).toBe(0)
     expectSeeded()
   })

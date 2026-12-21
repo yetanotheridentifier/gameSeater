@@ -94,7 +94,16 @@ describe('POST /nights/:nightId/suggestions', () => {
     const response = await suggest(sam, first)
     expect(response.status).toBe(201)
     expect(((await response.json()) as NightDetail).suggestions).toEqual([
-      { id: first.id, name: 'Brass: Birmingham', preferredPlayers: 4, minPlayers: 3, maxPlayers: 4, canEdit: true },
+      {
+        id: first.id,
+        name: 'Brass: Birmingham',
+        preferredPlayers: 4,
+        minPlayers: 3,
+        maxPlayers: 4,
+        canEdit: true,
+        rankedBy: 0,
+        teachers: 0,
+      },
     ] satisfies Suggestion[])
 
     const second = game('Cascadia', { preferredPlayers: 3 })
