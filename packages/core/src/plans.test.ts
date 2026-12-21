@@ -149,6 +149,11 @@ describe('assessPlan', () => {
     expect(warnings.some(blocksPublishing)).toBe(false)
     expect(unseatedPlayers(input, [table(brass, jim, sam)])).toEqual([dan, ellie, fran])
   })
+
+  it('lists those without a seat in the order they joined, as tables do, whatever their IDs or picks', () => {
+    const joined = planInput([fran, dan, ellie, jim, sam].map(id => responses.find(({ playerId }) => playerId === id)!), games)
+    expect(unseatedPlayers(joined, [table(brass, jim)])).toEqual([dan, sam, fran, ellie])
+  })
 })
 
 describe('movePlayer', () => {

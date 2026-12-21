@@ -1,8 +1,8 @@
-import { nightLink, type Planning } from '@gameseater/core'
+import { nightLink, type NightResponses, type Planning } from '@gameseater/core'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NightsApi } from '../nights/Nights.tsx'
-import { locked, me, NIGHT, published } from './fixtures.ts'
+import { BRASS, CASCADIA, drafted, locked, me, NIGHT, published, responses, seat } from './fixtures.ts'
 import SharePlan from './SharePlan.tsx'
 
 /** S11, Share plan (FR-TP-6): the published plan as text, to copy or hand to the share sheet. */
@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 const LINK = nightLink(window.location.origin, NIGHT)
-/** What the designs show for these tables, the second having no teacher, then the Maybe and the leaver. */
+/** What the designs show for these tables, the second having no teacher, and Priya R having left. */
 const TEXT = [
   'Thursday Games · Thu 8 Jan, 19:00',
   'The Dice Box',
@@ -25,6 +25,8 @@ const TEXT = [
   'No teacher: someone will need to learn the rules first',
   'Chris T, Dan W, Ellie M (if coming)',
   '',
+  'Not seated: Fran O (if coming)',
+  '',
   `Full plan: ${LINK}`,
 ].join('\n')
 
@@ -34,11 +36,16 @@ function phone({ share, copy }: { share?: ReturnType<typeof vi.fn>; copy?: Retur
   return { writeText }
 }
 
-type Opened = { getPlan?: NightsApi['getPlan']; planning?: Planning }
-function open({ getPlan, planning = { notReplied: [], plan: null, updatedPlan: false } }: Opened = {}) {
+/** Everyone the server still counts as coming: Priya R has left, though the plan was made with her. */
+const current = responses.filter(({ displayName }) => displayName !== 'Priya R')
+const live: Planning = { notReplied: [], plan: { tables: drafted, published: drafted } }
+
+type Opened = { getPlan?: NightsApi['getPlan']; planning?: Planning; replies?: NightResponses }
+function open({ getPlan, planning = { ...live, updatedPlan: false }, replies = current }: Opened = {}) {
   const api = {
     getPlan: vi.fn<NightsApi['getPlan']>(getPlan ?? (async () => published)),
     getPlanning: vi.fn<NightsApi['getPlanning']>(async () => planning),
+    getResponses: vi.fn<NightsApi['getResponses']>(async () => replies),
   }
   const onBack = vi.fn()
   render(<SharePlan player={me} night={locked({ tablesPublished: true })} api={api} onBack={onBack} />)
@@ -59,19 +66,39 @@ describe('SharePlan', () => {
   })
 
   it('starts "Updated plan" when the server says a changed plan was published over an earlier one', async () => {
-    open({ planning: { notReplied: [], plan: null, updatedPlan: true } })
+    open({ planning: { ...live, updatedPlan: true } })
     await waitFor(() => expect(shownText()).toBe(`Updated plan\n${TEXT}`))
   })
 
   it('does not, for an older Worker that does not say', async () => {
-    open({ planning: { notReplied: [], plan: null } })
+    open({ planning: live })
     await waitFor(() => expect(shownText()).toBe(TEXT))
   })
 
-  it('names nobody without a seat and shows no rank, pick or score', async () => {
-    open()
+  it('names who has no seat in the plan members see, not in a draft saved since', async () => {
+    const draft = [seat(BRASS, 'Jim B', 'Sam K', 'Alex P'), seat(CASCADIA, 'Chris T', 'Ellie M', 'Fran O')]
+    open({ planning: { ...live, plan: { tables: draft, published: drafted } } })
     await waitFor(() => expect(shownText()).toBe(TEXT))
-    expect(shownText()).not.toMatch(/Fran|1st|2nd|choice|score|Not seated/)
+  })
+
+  it('names Yes players first, and nobody who has left or deleted themself', async () => {
+    const plan = [seat(BRASS, 'Jim B', 'Sam K'), seat(CASCADIA, 'Chris T', 'Ellie M')]
+    const replies = [responses[7]!, ...current.slice(0, 6), responses[6]!]
+    open({ planning: { ...live, plan: { tables: plan, published: plan } }, replies })
+    await waitFor(() => expect(shownText()).toContain('\n\nNot seated: Alex P, Dan W, Fran O (if coming)\n\n'))
+    expect(shownText()).not.toContain('Priya')
+  })
+
+  it('has no such line when everyone has a seat, and shows no rank, pick or score', async () => {
+    open({ replies: current.filter(({ displayName }) => displayName !== 'Fran O') })
+    await waitFor(() => expect(shownText()).toBe(TEXT.replace('Not seated: Fran O (if coming)\n\n', '')))
+    expect(shownText()).not.toMatch(/1st|2nd|choice|score/)
+  })
+
+  it('has nothing to share if the plan was taken back while it loaded', async () => {
+    open({ planning: { notReplied: [], plan: null } })
+    expect(await screen.findByText('No tables are published now.')).toBeTruthy()
+    expect(button('Copy').disabled).toBe(true)
   })
 
   it('has nothing to copy or share until the text is there', () => {

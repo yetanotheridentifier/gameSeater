@@ -4,6 +4,7 @@ import {
   planningSchema,
   publishedPlanSchema,
   type NightDetail,
+  type NightResponses,
   type Planning,
   type PlanTable,
   type PublishedPlan,
@@ -474,6 +475,34 @@ describe('what a member who does not manage the night can learn (FR-RP-6, FR-TP-
     for (const { id } of [sam, dan, priya, alex, ellie, gus, hana, group.admin]) expect(text).not.toContain(id)
     // Members see the players in the order they joined, so not even the order hints at a pick.
     expect(shown![0]!.players.map(({ displayName }) => displayName)).toEqual(['Sam K', 'Dan W', 'Alex P'])
+    // Nor are they told who has no seat: Priya and Ellie are named only as coming, as before any plan.
+    expect(JSON.stringify(shown)).not.toMatch(/Priya|Ellie/)
+    const { attendees, yourTable, ...rest } = await see(dan)
+    expect(attendees.map(attendee => Object.keys(attendee).sort())).toEqual(Array(5).fill(['attendance', 'displayName']))
+    expect(yourTable).toEqual(shown![0])
+    expect(JSON.stringify(rest)).not.toMatch(/Priya|Ellie/)
+  })
+
+  it('of having no seat: only their own, from the published plan, whatever a draft says', async () => {
+    const own = async (player: Player) => {
+      const { myAttendance, tablesPublished, yourTable } = await see(player)
+      return [myAttendance, tablesPublished, yourTable?.gameName ?? null]
+    }
+    const everyone = async () => Promise.all([priya, ellie, dan, gus, hana].map(own))
+    await saved(sam, [table(brass, sam, dan, alex)], true)
+    const seen = await everyone()
+    expect(seen).toEqual([
+      ['yes', true, null],
+      ['maybe', true, null],
+      ['yes', true, 'Brass: Birmingham'],
+      ['no', true, null],
+      [null, true, null],
+    ])
+    const forPriya = await everythingFor(priya)
+    // The draft seats Priya and Ellie and leaves Dan out.
+    await saved(sam, [table(heat, priya, alex, ellie)])
+    expect(await everyone()).toEqual(seen)
+    expect(await everythingFor(priya)).toBe(forPriya)
   })
 
   it('after being removed, or from another group: only that there is nothing there', async () => {
@@ -541,6 +570,21 @@ describe('a player in the plan who goes', () => {
     const { results } = await (await db()).prepare('SELECT * FROM plans WHERE night_id = ?').bind(nightId).all()
     expect(results).toHaveLength(1)
     expect(JSON.stringify(results)).not.toMatch(/Priya|Sam K|Dan W/)
+  })
+})
+
+describe('a player with no seat who goes', () => {
+  it.each([
+    ['leaving', () => send(worker.fetch, 'POST', `/groups/${group.groupId}/leave`, priya)],
+    ['deleting themself', () => send(worker.fetch, 'PATCH', `/players/${priya.id}`, priya, { delete: true })],
+  ])('by %s, is no longer among those the shared text counts as coming', async (_label, go) => {
+    await setLocked(true)
+    await saved(sam, [table(brass, sam, dan, alex)], true)
+    const coming = async () =>
+      ((await (await get(sam, '/responses')).json()) as NightResponses).map(({ displayName }) => displayName)
+    expect(await coming(), 'in the order they joined').toEqual(['Sam K', 'Dan W', 'Priya R', 'Alex P', 'Ellie M'])
+    expect((await go()).status).toBeLessThan(300)
+    expect(await coming()).toEqual(['Sam K', 'Dan W', 'Alex P', 'Ellie M'])
   })
 })
 

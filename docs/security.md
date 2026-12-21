@@ -235,9 +235,16 @@ not a ranking, though in a small group a member may guess. The Worker trusts not
 sits where: it works out the score and warnings itself, and refuses players who are not coming and games not
 on the night.
 
-**The shared text tells no more than members see.** The text an organiser shares is built from the
-members' published plan (`planExportText`), so it carries no rank, pick, score or warning but "No teacher",
-and names nobody without a seat. Its link is the night's `/n/<nightId>`, no secret: only members can open
+**Members are told only of their own missing seat.** A player who said Yes or Maybe and has no seat in the
+published plan is told so on the night. The app works it out from the caller's own reply and table, so no
+answer to a member lists who has no seat, and nothing says why. A member can still compare the names coming,
+which every member sees, with the names at the tables.
+
+**The shared text tells one thing more than members see.** The text an organiser shares is built from the
+members' published plan (`planExportText`), so it carries no rank, pick, score or warning but "No teacher".
+It also names those coming who have no seat, Yes players then Maybes in the order they joined the group,
+which says nothing of a ranking. Only those who manage the night are given what that line is made from; the
+others read it if the text is shared with them. Its link is the night's `/n/<nightId>`, no secret: only members can open
 it. `updatedPlan` says only whether published versions differed, nothing of a draft, and is sent to those
 who manage the night alone. `packages/core/src/planExport.test.ts` pins the text; the organiser's copy is
 whatever they then paste, which is theirs to share.
