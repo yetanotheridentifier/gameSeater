@@ -1,3 +1,4 @@
+import { arrangeSeats, type NightResponses, type PlanTable, type PublishedTable } from '@gameseater/core'
 import type { Page, Request } from '@playwright/test'
 import { APP_URL } from '../playwright.config.ts'
 
@@ -39,17 +40,30 @@ export type FakeWorker = {
   /** The night's games by ID. One night's games are enough here, so they are kept apart from it. */
   games: Map<string, Record<string, unknown>>
   response: () => SavedResponse
+  /** The plan members see. */
+  published: () => PlanTable[] | null
+  /** From here on the player is an ordinary member, who may not plan. */
+  stopManaging: () => void
 }
+
+/** The `n`th person of a fake night: 1 is the player. */
+export const personId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 /**
  * Answers the API with one group and whatever nights the page has created. With `games`, there is a
- * night already, `NIGHT_ID`, with those games suggested by someone else.
+ * night already, `NIGHT_ID`, with those games suggested by someone else. `replies` are the replies the
+ * organiser plans from, in the order those people joined.
  */
-export async function fakeWorker(page: Page, { games: names = [] }: { games?: string[] } = {}): Promise<FakeWorker> {
+export async function fakeWorker(
+  page: Page,
+  { games: names = [], replies = [] }: { games?: string[]; replies?: NightResponses } = {},
+): Promise<FakeWorker> {
   const requests: Request[] = []
   const nights = new Map<string, Record<string, unknown>>()
   const games = new Map<string, Record<string, unknown>>()
   let response: SavedResponse = { attendance: null, ranking: [] }
+  let manages = true
+  let plan: { tables: PlanTable[]; published: PlanTable[] | null } | null = null
 
   const addNight = (id: string, startsAt: string, location: string) =>
     nights.set(id, { id, startsAt, location, groupId: GROUP_ID, groupName: 'Thursday Games', status: 'open' })
@@ -59,9 +73,29 @@ export async function fakeWorker(page: Page, { games: names = [] }: { games?: st
     games.set(id, { id, name, preferredPlayers: 3, minPlayers: null, maxPlayers: null, canEdit: false })
   })
 
+  const seenTables = (): PublishedTable[] | null =>
+    plan?.published?.map(({ gameId, playerIds }, i) => {
+      const seats = replies
+        .filter(({ playerId }) => playerIds.includes(playerId))
+        .map(reply => ({ ...reply, canTeach: reply.ranking.some(ranked => ranked.gameId === gameId && ranked.canTeach) }))
+      return {
+        number: i + 1,
+        gameName: games.get(gameId)!.name as string,
+        preferredPlayers: games.get(gameId)!.preferredPlayers as number,
+        yours: playerIds.includes(player.id),
+        players: arrangeSeats(seats).map(({ playerId, displayName, attendance, teaching }) => ({
+          displayName,
+          you: playerId === player.id,
+          maybe: attendance === 'maybe',
+          teaching,
+        })),
+      }
+    }) ?? null
+
   const summary = (id: string) => ({ ...nights.get(id), myAttendance: response.attendance })
   const detail = (id: string) => {
-    const open = nights.get(id)!.status === 'open'
+    const { status } = nights.get(id)!
+    const open = status === 'open'
     const { attendance, ranking } = response
     const coming = attendance === 'yes' || attendance === 'maybe'
     return {
@@ -70,10 +104,18 @@ export async function fakeWorker(page: Page, { games: names = [] }: { games?: st
         const ranked = coming ? ranking.find(({ gameId }) => gameId === game.id) : undefined
         return { ...game, rankedBy: ranked ? 1 : 0, teachers: ranked?.canTeach && attendance === 'yes' ? 1 : 0 }
       }),
-      attendees: coming ? [{ displayName: player.displayName, attendance }] : [],
+      attendees:
+        replies.length > 0
+          ? replies.map(reply => ({ displayName: reply.displayName, attendance: reply.attendance }))
+          : coming
+            ? [{ displayName: player.displayName, attendance }]
+            : [],
       declined: attendance === 'no' ? 1 : 0,
       canSuggest: open,
-      canEdit: open,
+      canEdit: manages && status !== 'cancelled',
+      canPlan: manages && status !== 'cancelled',
+      tablesPublished: plan?.published != null,
+      yourTable: seenTables()?.find(({ yours }) => yours) ?? null,
       canDelete: true,
       // The app must open a night from a newer Worker than it was built for.
       addedInALaterVersion: true,
@@ -123,8 +165,32 @@ export async function fakeWorker(page: Page, { games: names = [] }: { games?: st
       games.set(game.id, { ...game, canEdit: !game.name.startsWith('Theirs') })
       return route.fulfill(json(201, detail(id)))
     }
-    if (request.method() === 'PATCH') nights.set(id, { ...night, status: 'cancelled' })
+    if (pathname.endsWith('/plan')) return route.fulfill(json(200, seenTables()))
+    if (pathname.endsWith('/responses') || pathname.endsWith('/plans')) {
+      if (!manages) return route.fulfill(json(403, { error: 'forbidden' }))
+      if (pathname.endsWith('/responses')) return route.fulfill(json(200, replies))
+      if (request.method() === 'POST') {
+        if (night.status !== 'locked') return route.fulfill(json(409, { error: 'night-closed' }))
+        const { tables, publish } = request.postDataJSON() as { tables: PlanTable[]; publish: boolean }
+        plan = { tables, published: publish ? tables : (plan?.published ?? null) }
+      }
+      return route.fulfill(json(200, { notReplied: ['Gus L', 'Hana J'], plan }))
+    }
+    if (request.method() === 'PATCH') {
+      const change = request.postDataJSON() as { locked?: boolean }
+      const status = change.locked === undefined ? 'cancelled' : change.locked ? 'locked' : 'open'
+      if (status !== 'locked') plan = null
+      nights.set(id, { ...night, status })
+    }
     return route.fulfill(json(200, detail(id)))
   })
-  return { requests, games, response: () => response }
+  return {
+    requests,
+    games,
+    response: () => response,
+    published: () => plan?.published ?? null,
+    stopManaging: () => {
+      manages = false
+    },
+  }
 }

@@ -187,9 +187,17 @@ export const Lock = ({ size = 18 }: { size?: number }) => (
   </Icon>
 )
 
+/** Table planning. */
+export const TableTop = () => (
+  <Icon>
+    <rect x="3" y="8" width="18" height="8" rx="2" />
+    <path d="M7 16v4M17 16v4" />
+  </Icon>
+)
+
 /** Can teach. */
-export const GraduationCap = () => (
-  <Icon size={18}>
+export const GraduationCap = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
     <path d="M22 10 12 5 2 10l10 5 10-5z" />
     <path d="M6 12v5c3 2 9 2 12 0v-5" />
   </Icon>

@@ -25,9 +25,13 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { parseBody } from './body.ts'
 import { notFound, now, requireMember, type MemberVariables } from './groups.ts'
 import { requirePlayer } from './identity.ts'
+import { CURRENT_REPLIES, publishedPlan } from './publishedPlan.ts'
 
-/** A night as one member sees it, and whether they manage it, as its organiser or an admin of its group. */
-type SeenNight = { night: NightDetail; manages: boolean }
+/**
+ * A night as one member sees it, whether they manage it, as its organiser or an admin of its group, and
+ * when it last changed. Its games and plan were read after that.
+ */
+type SeenNight = { night: NightDetail; manages: boolean; updatedAt: string }
 export type NightsEnv = { Bindings: Env; Variables: MemberVariables & SeenNight }
 
 export const nights = new Hono<NightsEnv>()
@@ -46,13 +50,6 @@ type SummaryRow = {
 const SUMMARY_COLUMNS =
   'n.id, n.group_id, g.name AS group_name, n.starts_at_utc, n.location, n.status, own.attendance AS my_attendance'
 const OWN_REPLY = 'LEFT JOIN responses own ON own.night_id = n.id AND own.player_id = m.player_id'
-
-/**
- * Replies (`r`) from players who are still members (`m`) of the night's group. Whatever shows or counts
- * players' replies reads them through this, so someone who has left never appears.
- */
-export const CURRENT_REPLIES = `responses r JOIN nights n ON n.id = r.night_id
-  JOIN memberships m ON m.group_id = n.group_id AND m.player_id = r.player_id AND m.removed_at IS NULL`
 
 const summary = (row: SummaryRow): NightSummary => ({
   id: row.id,
@@ -85,14 +82,14 @@ type ReplyRow = { display_name: string; attendance: Reply }
 export async function seenNight(db: D1Database, nightId: string, playerId: string): Promise<SeenNight | undefined> {
   const row = await db
     .prepare(
-      `SELECT ${SUMMARY_COLUMNS}, n.tz, n.organiser_id, m.role FROM nights n
+      `SELECT ${SUMMARY_COLUMNS}, n.tz, n.organiser_id, n.updated_at, m.role FROM nights n
        JOIN groups g ON g.id = n.group_id
        JOIN memberships m ON m.group_id = n.group_id AND m.player_id = ? AND m.removed_at IS NULL
        ${OWN_REPLY}
        WHERE n.id = ?`,
     )
     .bind(playerId, nightId)
-    .first<SummaryRow & { tz: string; organiser_id: string; role: Role }>()
+    .first<SummaryRow & { tz: string; organiser_id: string; updated_at: string; role: Role }>()
   if (!row) return undefined
   const [gameRows, replyRows] = await db.batch([
     db
@@ -124,8 +121,9 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
       .map(reply => ({ displayName: reply.display_name, attendance }))
   const isAdmin = row.role === 'admin'
   const manages = isAdmin || row.organiser_id === playerId
-  const canSuggest =
-    row.status === 'open' && !nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, new Date())
+  const past = nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, new Date())
+  const canSuggest = row.status === 'open' && !past
+  const tables = row.status === 'locked' ? await publishedPlan(db, nightId, playerId) : null
   const night: NightDetail = {
     ...summary(row),
     attendees: [...coming('yes'), ...coming('maybe')],
@@ -143,8 +141,11 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
     canSuggest,
     canEdit: manages && row.status !== 'cancelled',
     canDelete: isAdmin,
+    canPlan: manages && row.status !== 'cancelled' && !past,
+    tablesPublished: tables !== null,
+    yourTable: tables?.find(({ yours }) => yours) ?? null,
   }
-  return { night, manages }
+  return { night, manages, updatedAt: row.updated_at }
 }
 
 /** Answers with the night as it now stands, or 404 if it has just gone. */
@@ -233,14 +234,16 @@ export const requireNight: MiddlewareHandler<NightsEnv> = async (c, next) => {
   if (!seen) return notFound(c)
   c.set('night', seen.night)
   c.set('manages', seen.manages)
+  c.set('updatedAt', seen.updatedAt)
   await next()
 }
 
 nights.get('/nights/:nightId', requirePlayer, requireNight, c => c.json(c.var.night satisfies NightDetail))
 
 /**
- * Edits or cancels the night (FR-GN-4), for its organiser and group admins; another member gets 403.
- * A cancelled night stays, shown as cancelled, and cannot be edited or brought back.
+ * Edits or cancels the night (FR-GN-4), or locks or unlocks it (FR-TP-1), for its organiser and group
+ * admins; another member gets 403. A cancelled night stays, shown as cancelled, and cannot be edited or
+ * brought back.
  */
 nights.patch('/nights/:nightId', requirePlayer, requireNight, async c => {
   const night = c.var.night
@@ -256,6 +259,7 @@ nights.patch('/nights/:nightId', requirePlayer, requireNight, async c => {
       .run()
     return answerNight(c, night.id)
   }
+  if ('locked' in change) return setLocked(c, change.locked, at)
   // An unchanged start may have passed: the place can still be corrected during the night.
   if (change.startsAt !== night.startsAt && change.startsAt <= at) return c.json({ error: 'starts-in-past' }, 400)
   const updated = await c.env.DB.prepare(
@@ -266,6 +270,35 @@ nights.patch('/nights/:nightId', requirePlayer, requireNight, async c => {
   if (updated.meta.changes !== 1) return c.json({ error: 'cancelled' }, 409)
   return answerNight(c, night.id)
 })
+
+/**
+ * Locks or unlocks the night (FR-TP-1), unless it is cancelled or past. Locking stops responses and games
+ * changing: each of those writes asks for an open night in its own statement, so none can land after the
+ * lock. Unlocking lets them change again, so in the same transaction it retires the night's plans, the
+ * published one included: a plan is never shown beside responses it was not made from.
+ */
+async function setLocked(c: Context<NightsEnv>, locked: boolean, at: string) {
+  const { night } = c.var
+  if (!night.canPlan) return nightClosed(c)
+  const db = c.env.DB
+  if (locked) {
+    await db
+      .prepare("UPDATE nights SET status = 'locked', updated_at = ? WHERE id = ? AND status = 'open'")
+      .bind(at, night.id)
+      .run()
+  } else {
+    await db.batch([
+      db.prepare("UPDATE nights SET status = 'open', updated_at = ? WHERE id = ? AND status = 'locked'").bind(at, night.id),
+      db
+        .prepare(
+          `UPDATE plans SET retired_at = ?1 WHERE night_id = ?2 AND retired_at IS NULL
+             AND EXISTS (SELECT 1 FROM nights n WHERE n.id = ?2 AND n.status = 'open')`,
+        )
+        .bind(at, night.id),
+    ])
+  }
+  return answerNight(c, night.id)
+}
 
 /** Deletes the night for good before its purge, for group admins; the organiser alone gets 403. */
 nights.delete('/nights/:nightId', requirePlayer, requireNight, async c => {

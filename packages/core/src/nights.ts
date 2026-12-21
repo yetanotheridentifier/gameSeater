@@ -6,6 +6,7 @@
 import { z } from 'zod'
 import { groupIdSchema, groupNameSchema } from './groups.ts'
 import { displayNameSchema, freeTextSchema, playerIdSchema } from './identity.ts'
+import { publishedTableSchema } from './plans.ts'
 import { comingSchema, replySchema } from './responses.ts'
 import { suggestionSchema } from './suggestions.ts'
 
@@ -59,10 +60,11 @@ export const createNightBodySchema = z.strictObject({
 })
 export type CreateNightBody = z.infer<typeof createNightBodySchema>
 
-/** `PATCH /nights/:nightId`, for the organiser and group admins: edit, or cancel (FR-GN-4). */
+/** `PATCH /nights/:nightId`, for the organiser and group admins: edit, cancel (FR-GN-4), lock or unlock (FR-TP-1). */
 export const updateNightBodySchema = z.union([
   z.strictObject({ startsAt: startsAtSchema, location: locationSchema }),
   z.strictObject({ cancel: z.literal(true) }),
+  z.strictObject({ locked: z.boolean() }),
 ])
 export type UpdateNightBody = z.infer<typeof updateNightBodySchema>
 
@@ -89,7 +91,7 @@ export const nightListSchema = z.array(nightSummarySchema)
 /**
  * A night as the caller sees it (S6): who is coming, its games, oldest suggestion first, and what the
  * caller may do. Of other members' responses it says who is coming and counts, never anyone's ranking
- * (FR-RP-6).
+ * (FR-RP-6). Nor does it say that a draft plan exists, even to whoever manages the night.
  */
 export const nightDetailSchema = nightSummarySchema.extend({
   /** Members who said Yes, then those who said Maybe. */
@@ -106,6 +108,15 @@ export const nightDetailSchema = nightSummarySchema.extend({
    * anyone's game.
    */
   canDelete: z.boolean(),
+  /**
+   * The organiser or a group admin, while the night is neither cancelled nor past: they may lock and unlock
+   * it, and plan and publish its tables (FR-TP-1).
+   */
+  canPlan: z.boolean(),
+  /** A plan is published, so every member can see its tables (FR-TP-7). An unlocked night never has one. */
+  tablesPublished: z.boolean(),
+  /** The caller's own table in the published plan. */
+  yourTable: publishedTableSchema.nullable(),
 })
 export type NightDetail = z.infer<typeof nightDetailSchema>
 

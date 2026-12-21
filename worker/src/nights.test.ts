@@ -99,6 +99,9 @@ describe('POST /groups/:groupId/nights', () => {
       canSuggest: true,
       canEdit: true,
       canDelete: false,
+      canPlan: true,
+      tablesPublished: false,
+      yourTable: null,
     } satisfies NightDetail)
     const row = await (await db()).prepare('SELECT * FROM nights WHERE id = ?').bind(body.id).first()
     expect(row).toMatchObject({ organiser_id: sam.id, tz: 'Europe/London', group_id: group.groupId })

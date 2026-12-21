@@ -15,6 +15,7 @@ built, the readings taken where the spec leaves a detail open, and how it is tes
 | `warnings.ts` | `planWarnings`: the warnings for any plan and Maybe seating; `blocksPublishing` |
 | `twoStage.ts` | `solveTwoStage`: stage 1, then stage 2 over its plan, then the warnings, with any pair of solvers |
 | `bruteForce.ts` | The brute-force reference solvers for stages 1 and 2, the oracles the real solvers are tested against |
+| `../plans.ts` | The optimiser's input from a night's responses and games (`planInput`), its answer as one list of tables (`planTablesOf`), and any plan re-scored and re-checked (`assessPlan`) |
 | `highsSolver.ts` | The stage 1 and stage 2 solvers: integer linear programmes, solved exactly by HiGHS |
 | `fixtures.ts`, `stage2Fixtures.ts`, `warningFixtures.ts` | Hand-built inputs with hand-computed optimal plans, Maybe seatings and warnings, the arithmetic beside each |
 | `arbitraries.ts` | fast-check generators: feasible inputs with a planted seating, and unplanted inputs the hard rules often have no plan for |
@@ -26,7 +27,11 @@ The core entry (`@gameseater/core`) exports the types, `solveTwoStage`, `planWar
 
 ## Loading HiGHS
 
-HiGHS is about 4 MB of WebAssembly, and the spec loads it on the planning screen only. Neither
+HiGHS is about 4 MB of WebAssembly (1.4 MB compressed), and the spec loads it on the planning screen only.
+The app solves in a Web Worker (`app/src/tables/solver.worker.ts`), started by the first plan
+(`solveClient.ts`) and kept for later ones; if it fails, the next plan starts a new one. The service worker
+does not store HiGHS or that worker ahead (`globIgnores` in `app/vite.config.ts`), so a player who never
+plans never downloads them. `scripts/build.test.ts` and `e2e/tables.spec.ts` check this. Neither
 solver is exported from the core entry (`@gameseater/core`); both have their own entry,
 `@gameseater/core/highs` (`highsSolver` and `highsStage2Solver`), for the app to reach with a dynamic
 `import()` from its Web Worker. Even that entry loads nothing on import: the first solve of either
@@ -178,21 +183,23 @@ warnings.
 ## Warnings
 
 `planWarnings(input, plan, maybes)` lists every rule a plan and its Maybe seating break, and
-`solveTwoStage` returns them with the plan. It takes any plan, so the plan screen can re-check a plan
-edited by hand (FR-TP-4). A warning exists exactly when the plan breaks its rule; the four types are
-the spec's (FR-TP-3). Order: off-count, then no teacher, then unranked seats (each in tie-break game
-order), then unseated Maybes.
+`solveTwoStage` returns them with the plan. It takes any plan, so the plan screen re-checks a plan
+edited by hand (FR-TP-4). A warning exists exactly when the plan breaks its rule; the types are
+the spec's (FR-TP-3), and one more that only a plan edited by hand can have, a Yes player with no seat.
+Order: off-count, then no teacher, then unranked seats (each in tie-break game order), then Yes players
+with no seat, then unseated Maybes.
 
 | Warning | Fields | Rule | Blocks publishing | Where the designs show it |
 | --- | --- | --- | --- | --- |
 | `off-count`, `below-min` | gameId, confirmed, min | Yes players at a running table below min_g (Maybes do not count) | Yes | PlanWarning: on the table card, "Only 1 confirmed player, min 2"; a banner, "2 tables are outside their player range. Fix them to publish."; MovePlayer: "Leaves Cascadia with 2 players" |
 | `off-count`, `above-max` | gameId, seated, max | Everyone at a running table above max_g | Yes | PlanWarning: "5 players, max 4" on the card; MovePlayer: "table goes to 5 (max 4)" |
 | `no-teacher` | gameId | No Yes player at the table ranked the game and can teach it | No | PlanNoTeacher: "No teacher" on the card, banner "Cascadia has no teacher. You can publish; players will see this."; MemberNoTeacher: "No teacher: someone will need to learn the rules first"; the spec's example: "Table 3 has no teacher" |
-| `unranked-seat` | gameId, playerId | A player seated at a game they did not rank | No | Not drawn in the designs; the spec names it ("unranked seat") |
+| `unranked-seat` | gameId, playerId | A player seated at a game they did not rank | No | Not drawn in the designs; the spec names it ("unranked seat"). The plan screen shows "Not ranked" in the warning colour in place of the pick |
+| `yes-unseated` | playerId | A Yes player with no seat, after a move by hand | No | Listed under "Not seated", with no Maybe mark |
 | `maybe-unseated` | playerId | A Maybe with no seat | No | Plan screens: a "Not seated" group listing the Maybe, "No running game they ranked has a free seat. Tap to place them."; the spec: "unseated, if coming" |
 
-The dev page shows each as one line of text in those words (`app/src/dev/warningText.ts`, pinned by
-its test); the plan screen places them as the designs do.
+The plan screen's words are in `app/src/tables/planText.ts`; the dev page shows each warning as one line
+(`app/src/dev/warningText.ts`).
 
 A softened plan can leave a table over its maximum; stage 2 gives such a table no room (never
 negative room), so no Maybe joins it.

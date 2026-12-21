@@ -4,6 +4,7 @@ import type { GroupDetail, GroupSummary, MyResponse, NightDetail, NightSummary }
 import { ApiError } from './api.ts'
 import App from './App.tsx'
 import { loadPlayer, savePlayer } from './player.ts'
+import { planCalls } from './tables/fixtures.ts'
 
 afterEach(() => {
   cleanup()
@@ -45,6 +46,7 @@ function fakeApi() {
     withdrawGame: vi.fn(async () => night),
     getMyResponse: vi.fn(async (): Promise<MyResponse> => ({ attendance: null, ranking: [] })),
     saveMyResponse: vi.fn(async () => night),
+    ...planCalls(),
   }
 }
 
@@ -63,6 +65,9 @@ const night: NightDetail = {
   canSuggest: true,
   canEdit: false,
   canDelete: false,
+  canPlan: false,
+  tablesPublished: false,
+  yourTable: null,
 }
 const GROUP_ID = '00000000-0000-4000-8000-000000000101'
 const CODE = 'seedthursdaygame'

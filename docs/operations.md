@@ -50,7 +50,7 @@ opened it), each job skips with a "deploy skipped" notice and succeeds.
 
 `/dev` on a preview deploy is a page for checking the optimiser by hand: paste an input as JSON (or
 load the seeded 30 players x 15 games benchmark, with 8 Maybes), solve it, and read the plan, the
-score terms, the warnings and the time of every solve. It solves in a Web Worker, as the app will,
+score terms, the warnings and the time of every solve. It solves in the app's own Web Worker,
 and the first solve includes loading HiGHS, so the second solve's time is the one to compare with the
 spec's target of under 2 s on a mid-range phone.
 
@@ -61,7 +61,7 @@ spec's target of under 2 s on a mid-range phone.
   working; any open PR's preview has the page too.
 - Locally, `npm run dev` serves it at http://localhost:5173/dev.html.
 - In production it does not exist: `/dev` there is the app shell. `scripts/build.test.ts` builds the
-  app both ways and checks that the production output has no dev page, no chunk of it and no HiGHS.
+  app both ways and checks that the production output has no dev page and no chunk of it.
 
 ## Migrations
 
@@ -140,6 +140,7 @@ These codes too are public test values for local databases only.
 
 `0003_nights.sql` loads one night (`...000000000201`) in Thursday Games, organised by Jim B at The Dice
 Box. It is always upcoming: it starts at 19:00 UTC on the first Thursday after the day the seed is run.
+Seeding again unlocks it and deletes its plans.
 
 `0004_suggestions.sql` loads the six games the night design shows for that night, suggested by five of
 its group's members (Jim B suggested Brass: Birmingham and Codenames). Seeding again restores any that

@@ -24,6 +24,11 @@ export type NightsApi = Pick<
   | 'withdrawGame'
   | 'getMyResponse'
   | 'saveMyResponse'
+  | 'lockNight'
+  | 'getResponses'
+  | 'getPlanning'
+  | 'savePlan'
+  | 'getPlan'
 >
 
 type Props = {

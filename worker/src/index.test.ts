@@ -100,6 +100,7 @@ describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
       '0004_nights.sql',
       '0005_suggestions.sql',
       '0006_responses.sql',
+      '0007_plans.sql',
     ])
   })
 

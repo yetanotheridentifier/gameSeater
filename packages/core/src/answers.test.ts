@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import { groupDetailSchema, groupListSchema, groupWithCodeSchema, invitePreviewSchema } from './groups.ts'
 import { playerViewSchema } from './identity.ts'
 import { nightDetailSchema, nightListSchema } from './nights.ts'
+import { planningSchema, publishedPlanSchema } from './plans.ts'
 import { myResponseSchema, nightResponsesSchema } from './responses.ts'
 
 /**
@@ -29,6 +30,14 @@ const group = {
   members: [{ id: ID, displayName: 'Jim B', role: 'admin' }],
 }
 const ranking = [{ gameId: ID, rank: 1, canTeach: true }]
+const publishedTable = {
+  number: 1,
+  gameName: 'Heat',
+  preferredPlayers: 5,
+  yours: true,
+  players: [{ displayName: 'Jim B', you: true, maybe: false, teaching: true }],
+}
+const planTables = [{ gameId: ID, playerIds: [ID] }]
 
 const answers: [string, z.ZodType, unknown][] = [
   ['a player', playerViewSchema, { id: ID, displayName: 'Jim B' }],
@@ -59,8 +68,13 @@ const answers: [string, z.ZodType, unknown][] = [
       canSuggest: true,
       canEdit: false,
       canDelete: false,
+      canPlan: false,
+      tablesPublished: true,
+      yourTable: publishedTable,
     },
   ],
+  ['the published plan', publishedPlanSchema, [publishedTable]],
+  ['the plan being made', planningSchema, { notReplied: ['Hana J'], plan: { tables: planTables, published: planTables } }],
   ['a player’s own response', myResponseSchema, { attendance: 'yes', ranking }],
   ['a night’s responses', nightResponsesSchema, [{ playerId: ID, displayName: 'Jim B', attendance: 'yes', ranking }]],
 ]

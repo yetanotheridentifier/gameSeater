@@ -27,7 +27,7 @@ The Content-Security-Policy:
 | `script-src` | `'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com` | No inline script or `eval`. The service worker is registered from the external `registerSW.js`, and the build emits no inline script. `'wasm-unsafe-eval'` and Turnstile: see below |
 | `frame-src` | `https://challenges.cloudflare.com` | Turnstile's challenge frame, and no other frame |
 | `style-src` | `'self'` | The build emits one stylesheet and no inline `<style>` or `style=""`. React's `style` prop sets styles through the DOM, which the CSP allows |
-| `img-src`, `font-src`, `manifest-src`, `worker-src` | `'self'` | Icons, the web manifest, the service worker (and later the optimiser's Web Worker) |
+| `img-src`, `font-src`, `manifest-src`, `worker-src` | `'self'` | Icons, the web manifest, the service worker, the optimiser's Web Worker |
 | `connect-src` | `'self'`, `https://gameseater-api.dmgctrl.workers.dev`, `https://gameseater-api-preview.dmgctrl.workers.dev` | The service worker's precache, and the two API Workers. One `_headers` serves production and previews alike, so both Worker origins are listed; the production build calls only the production Worker and previews only the preview one (`scripts/build.test.ts`), and each Worker's CORS refuses the other's sites |
 | `frame-ancestors` | `'none'` | The app cannot be framed (clickjacking) |
 | `object-src`, `base-uri`, `form-action` | `'none'` | No plugins, no `<base>` rewriting, no form posts: forms are handled in script |
@@ -39,8 +39,8 @@ and the spec runs the optimiser on the client only, in a Web Worker, so the serv
 anything. The module it compiles is `highs.wasm`, emitted by the build as a same-origin asset and
 fetched under `connect-src 'self'`, so the directive admits no code from anywhere else. Without it,
 Chromium refuses with "Compiling or instantiating WebAssembly module violates the following Content
-Security policy directive"; `e2e/devPage.spec.ts` solves in the Web Worker under the production
-headers and fails on any CSP violation. The shared Zod schemas run in Zod's `jitless` mode, so Zod
+Security policy directive"; `e2e/tables.spec.ts` plans a night in the production build under the
+production headers and fails on any CSP violation. The shared Zod schemas run in Zod's `jitless` mode, so Zod
 never probes for `new Function` (the probe alone is reported as a violation).
 
 The optimiser dev page (`/dev`, docs/operations.md) is built into pull request previews only, never
@@ -150,7 +150,8 @@ A row's access is `public` (every caller expects the same status), `members` (a 
 `self` (the player acting on themself: each identified caller fills the path's `:playerId` with its
 own ID, and an anonymous caller gets 401) or `player` (any registered player; an anonymous caller gets
 401). A row can also say what it sends besides the caller's identity (`request`): a JSON body, and
-headers that replace the caller's, made afresh for each case.
+headers that replace the caller's, made afresh for each case. `before` puts the night in the state the row
+needs, such as locked with replies.
 
 Every case starts with a new group, made through `POST /groups` by its own admin with a fresh creation
 code (`worker/src/groupFixtures.ts`). The caller then fills `:groupId` with that group, and knows its
@@ -183,6 +184,8 @@ current join code and an unused creation code of its own:
 | `GET /groups/:groupId/locations` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `GET /nights/:nightId` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `PATCH /nights/:nightId` (edit) | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `PATCH /nights/:nightId` (lock) | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `PATCH /nights/:nightId` (unlock) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `DELETE /nights/:nightId` | members | 401 | 404 | 403 | 403 | 204 | 404 |
 | `POST /nights/:nightId/suggestions` | members | 401 | 404 | 201 | 201 | 201 | 404 |
 | `GET /groups/:groupId/games` | members | 401 | 404 | 200 | 200 | 200 | 404 |
@@ -191,6 +194,10 @@ current join code and an unused creation code of its own:
 | `GET /nights/:nightId/my-response` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `PUT /nights/:nightId/my-response` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `GET /nights/:nightId/responses` | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `GET /nights/:nightId/plan` | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `GET /nights/:nightId/plans` | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `POST /nights/:nightId/plans` (draft) | members | 401 | 404 | 403 | 201 | 201 | 404 |
+| `POST /nights/:nightId/plans` (publish) | members | 401 | 404 | 403 | 201 | 201 | 404 |
 
 A member who is not an admin gets 403 from `PATCH /groups/:groupId`, and from changing a night they
 do not manage: they can already see the group and the night, so 403 reveals nothing. Likewise only the
@@ -218,6 +225,15 @@ Yes or Maybe, a count of those who said No, and counts for each game. `worker/sr
 that answer as each kind of member, admins included, and finds no rank, no player ID and no name of anyone who declined. The
 counts can still give a ranking away in a very small group: if one player has replied, "Ranked by 1" is
 theirs, though never in what order.
+
+**Members see a published plan, never how it was made** (FR-TP-7, `architecture.md`, Table plans). The plan
+endpoint for members builds its answer from named fields, so no rank, pick, score, player ID or draft can
+reach it, and `worker/src/plans.test.ts` reads every answer a member can get, before and after a draft and a
+published plan, and finds none. The night does not say that a draft exists, even to those who may make one.
+The one thing a plan tells of a response beyond Yes or Maybe is who is teaching. Seeing a name at a table is
+not a ranking, though in a small group a member may guess. The Worker trusts nothing in a saved plan but who
+sits where: it works out the score and warnings itself, and refuses players who are not coming and games not
+on the night.
 
 ## Nights and retention
 
@@ -320,6 +336,7 @@ everyone.
 | Invite code checks | 10 a minute per client IP (`JOIN_LIMIT`) across `POST /groups/invite` and `POST /groups/join`, before the code is looked up. Over it: 429 as above | `worker/src/groups.test.ts` (the 11th check refused) |
 | Writes per player | 20 a minute per authenticated player, counted in `requirePlayer` after the secret is checked, so a stranger who knows a player's ID cannot use up that player's limit. Over it: 429 as above | `worker/src/limits.test.ts` |
 | Suggestions per night | 30 (`API_LIMITS.suggestionsPerNight`), counted inside the insert statement of `POST /nights/:nightId/suggestions`, so requests racing for the last place cannot pass it; over it: 409 `cap-reached`, through `capReached` in `worker/src/limits.ts`. Withdrawn games do not count | `worker/src/suggestions.test.ts` (the 31st refused, and eight at once for the 30th place), `worker/src/limits.test.ts` (the helper) |
+| Plans per night | A plan names at most 30 tables and 60 players, each once, and fits the 16 KB body with room to spare. A night keeps its last 20 versions and the published one (`PLAN_LIMITS` in `packages/core/src/plans.ts`), so saving in a loop does not grow the database | `packages/core/src/plans.test.ts`, `worker/src/plans.test.ts` |
 | Text fields | 200 characters (`API_LIMITS.textFieldMax`) unless a field has a tighter cap of its own (display names: 24). Free-text fields take their cap from it in their `packages/core` schema | `packages/core/src/limits.test.ts`, and each schema's tests |
 | D1's daily limit | When D1 refuses a query because the free plan's rows read or written for the day are used up, the Worker answers 503 `daily-limit` with `Retry-After` until midnight UTC, and the app shows "gameSeater is resting" with the reset time in the viewer's zone | `worker/src/errors.test.ts` (D1's documented messages), `app/src/App.test.tsx`, `e2e/onboarding.spec.ts` |
 

@@ -158,9 +158,10 @@ export function ActionSheet({
         aria-modal="true"
         aria-labelledby={titleId}
         onKeyDown={event => event.key === 'Escape' && onCancel()}
-        className="fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+--spacing(2))] flex flex-col gap-2"
+        // As tall as its actions need, up to the status bar: a longer list scrolls.
+        className="pointer-events-none fixed inset-x-2 top-[calc(env(safe-area-inset-top)+--spacing(3))] bottom-[calc(env(safe-area-inset-bottom)+--spacing(2))] flex flex-col justify-end gap-2 *:pointer-events-auto"
       >
-        <div className="flex flex-col overflow-hidden rounded-lg bg-surface-raised">
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-lg bg-surface-raised">
           <div className="border-b border-separator p-4 text-center">
             <h2 id={titleId} className="text-headline">
               {title}
@@ -172,7 +173,7 @@ export function ActionSheet({
               {message}
             </div>
           )}
-          {children}
+          <div className="min-h-0 overflow-y-auto overscroll-contain">{children}</div>
         </div>
         <div className="rounded-lg bg-surface-raised">
           <button type="button" className={`${textButton} w-full`} onClick={onCancel} autoFocus>

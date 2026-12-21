@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api.ts'
 import NightDetail from './NightDetail.tsx'
 import type { NightsApi } from './Nights.tsx'
+import { planCalls } from '../tables/fixtures.ts'
 
 /** My response (S9), and the parts of a night (S6) it feeds: the quick reply and who's coming. */
 
@@ -50,6 +51,9 @@ const night = (overrides: Partial<Night> = {}): Night => ({
   canSuggest: true,
   canEdit: false,
   canDelete: false,
+  canPlan: false,
+  tablesPublished: false,
+  yourTable: null,
   ...overrides,
 })
 /** A response ranking the games in order; one ending `*` can be taught. */
@@ -76,6 +80,7 @@ function fakeApi(shown: Night, mine: MyResponse) {
     withdrawGame: vi.fn<NightsApi['withdrawGame']>(unused),
     getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => mine),
     saveMyResponse: vi.fn<NightsApi['saveMyResponse']>(unused),
+    ...planCalls(),
   }
 }
 

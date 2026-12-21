@@ -44,6 +44,8 @@ export type MatrixRow = {
    * caller's. Made afresh for each case, so a row that creates something never collides with itself.
    */
   request?: (identity: CallerIdentity) => { headers?: Record<string, string>; body?: unknown }
+  /** What must be true of the night in the path first, done before the request as someone else. */
+  before?: (context: CallerContext, identity: CallerIdentity) => Promise<void>
 }
 
 /** The same status for every caller, for a public row. */
@@ -159,9 +161,28 @@ export const matrix: readonly MatrixRow[] = [
     // The night's organiser and group admins (FR-GN-4); another member can see it, so is told 403.
     method: 'PATCH',
     path: '/nights/:nightId',
+    variant: 'edit',
     access: 'members',
     expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
     request: () => ({ body: { startsAt: tomorrow(), location: "Jim's" } }),
+  },
+  {
+    // Whoever manages the night locks it, and unlocks it (FR-TP-1).
+    method: 'PATCH',
+    path: '/nights/:nightId',
+    variant: 'lock',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
+    request: () => ({ body: { locked: true } }),
+  },
+  {
+    method: 'PATCH',
+    path: '/nights/:nightId',
+    variant: 'unlock',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
+    before: lockWithReplies,
+    request: () => ({ body: { locked: false } }),
   },
   {
     // Deleting is for group admins only: an organiser can cancel their night but not delete it.
@@ -226,9 +247,68 @@ export const matrix: readonly MatrixRow[] = [
     access: 'members',
     expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 200, admin: 200, removedMember: 404 },
   },
+  {
+    // Every member sees the published plan (FR-TP-7); before there is one, the answer is null.
+    method: 'GET',
+    path: '/nights/:nightId/plan',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
+  },
+  {
+    // The plan being made is for the night's organiser and group admins: another member is told 403, which
+    // says nothing about whether there is one.
+    method: 'GET',
+    path: '/nights/:nightId/plans',
+    access: 'members',
+    expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 200, admin: 200, removedMember: 404 },
+  },
+  {
+    method: 'POST',
+    path: '/nights/:nightId/plans',
+    variant: 'draft',
+    access: 'members',
+    expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 201, admin: 201, removedMember: 404 },
+    before: lockWithReplies,
+    request: planBody(false),
+  },
+  {
+    method: 'POST',
+    path: '/nights/:nightId/plans',
+    variant: 'publish',
+    access: 'members',
+    expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 201, admin: 201, removedMember: 404 },
+    before: lockWithReplies,
+    request: planBody(true),
+  },
 ]
 
 const tomorrow = () => new Date(Date.now() + 24 * 3_600_000).toISOString()
+
+/** Three new members say Yes to the night in the path, enough for its game, and then it is locked. */
+async function lockWithReplies({ fetch, harness }: CallerContext, { params }: CallerIdentity): Promise<void> {
+  const { DB } = await harness.getWorker<Env>().getEnv()
+  for (const key of ['seat1', 'seat2', 'seat3']) {
+    const player = await register(fetch, 'Matrix Guest')
+    await join(fetch, player, params.groupId!, params.joinCode!)
+    await expectOk(
+      send(fetch, 'PUT', `/nights/${params.nightId}/my-response`, player, { attendance: 'yes', ranking: [] }),
+      'respond',
+    )
+    params[key] = player.id
+  }
+  await DB.prepare("UPDATE nights SET status = 'locked' WHERE id = ?").bind(params.nightId!).run()
+}
+
+/** The three players `lockWithReplies` brought, at the night's one game. */
+function planBody(publish: boolean) {
+  return ({ params }: CallerIdentity) => ({
+    body: {
+      id: crypto.randomUUID(),
+      tables: [{ gameId: params.suggestionId, playerIds: [params.seat1, params.seat2, params.seat3] }],
+      publish,
+    },
+  })
+}
 
 function inviteBody(identity: CallerIdentity) {
   return { body: { groupId: identity.params.groupId, code: identity.params.joinCode } }

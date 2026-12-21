@@ -2,7 +2,8 @@
 -- into the LOCAL database only; idempotent, so seeding twice is safe.
 --
 -- It is always on the next Thursday from tomorrow at 19:00 UTC, worked out when the seed runs, so it is
--- upcoming whenever that is. Seeding again moves it forward and reopens it if it was cancelled.
+-- upcoming whenever that is. Seeding again moves it forward, and reopens it if it was locked or
+-- cancelled.
 --
 --   night  00000000-0000-4000-8000-000000000201
 --   link   http://localhost:5173/n/00000000-0000-4000-8000-000000000201
@@ -25,3 +26,6 @@ ON CONFLICT (id) DO UPDATE SET
   tz = excluded.tz,
   location = excluded.location,
   status = excluded.status;
+
+-- An open night has no plan.
+DELETE FROM plans WHERE night_id = '00000000-0000-4000-8000-000000000201';
