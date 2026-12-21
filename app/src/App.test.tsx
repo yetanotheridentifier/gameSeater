@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { GroupDetail, GroupSummary } from '@gameseater/core'
+import type { GroupDetail, GroupSummary, NightDetail, NightSummary } from '@gameseater/core'
 import { ApiError } from './api.ts'
 import App from './App.tsx'
 import { loadPlayer, savePlayer } from './player.ts'
@@ -32,9 +32,27 @@ function fakeApi() {
     removeMember: vi.fn(async () => thursdayDetail),
     makeAdmin: vi.fn(async () => thursdayDetail),
     leaveGroup: vi.fn(async () => undefined),
+    listNights: vi.fn(async () => [] as NightSummary[]),
+    getNight: vi.fn(async (): Promise<NightDetail> => night),
+    createNight: vi.fn(async () => night),
+    editNight: vi.fn(async () => night),
+    cancelNight: vi.fn(async () => night),
+    deleteNight: vi.fn(async () => undefined),
+    listLocations: vi.fn(async () => [] as string[]),
   }
 }
 
+const NIGHT_ID = '00000000-0000-4000-8000-000000000201'
+const night: NightDetail = {
+  id: NIGHT_ID,
+  groupId: '00000000-0000-4000-8000-000000000101',
+  groupName: 'Thursday Games',
+  startsAt: '2099-01-08T19:00:00.000Z',
+  location: 'The Dice Box',
+  status: 'open',
+  canEdit: false,
+  canDelete: false,
+}
 const GROUP_ID = '00000000-0000-4000-8000-000000000101'
 const CODE = 'seedthursdaygame'
 const thursdayDetail: GroupDetail = {
@@ -147,6 +165,62 @@ describe('App', () => {
       expect(screen.queryByRole('navigation')).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
       expect((screen.getByLabelText('Your name in the group') as HTMLInputElement).value).toBe('Sam K')
+    })
+  })
+
+  describe('opened from a night share link', () => {
+    const openNight = (id: string) => window.history.replaceState(null, '', `/n/${id}`)
+
+    it('opens the night on the Nights tab, taking its ID out of the address bar', async () => {
+      savePlayer(jim)
+      const api = fakeApi()
+      openNight(NIGHT_ID)
+      render(<App api={api} turnstile={turnstile} />)
+      expect(await screen.findByText('The Dice Box')).toBeTruthy()
+      expect(api.getNight).toHaveBeenCalledWith({ id: jim.id, secret: jim.secret }, NIGHT_ID)
+      expect(within(tabs()).getByRole('button', { name: 'Nights' }).getAttribute('aria-current')).toBe('page')
+      expect(window.location.pathname).toBe('/')
+    })
+
+    it('runs onboarding first for a visitor with no player, then opens the night', async () => {
+      const api = fakeApi()
+      openNight(NIGHT_ID)
+      render(<App api={api} turnstile={turnstile} />)
+      expect(api.getNight).not.toHaveBeenCalled()
+      fireEvent.change(screen.getByLabelText('Your name in the group'), { target: { value: 'Sam K' } })
+      await waitFor(() => expect(continueButton().disabled).toBe(false))
+      fireEvent.click(continueButton())
+      expect(await screen.findByText('The Dice Box')).toBeTruthy()
+    })
+
+    it('says the link does not work when the player is not in the group (S16), and leads to their nights', async () => {
+      savePlayer(jim)
+      const api = fakeApi()
+      api.getNight.mockRejectedValueOnce(new ApiError(404, 'not-found'))
+      openNight(NIGHT_ID)
+      render(<App api={api} turnstile={turnstile} />)
+      expect(await screen.findByRole('heading', { name: "This link doesn't work" })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Go to my nights' }))
+      expect(await screen.findByRole('heading', { level: 1, name: 'Nights' })).toBeTruthy()
+    })
+
+    it('says the same for a link with a malformed ID, without asking the server', async () => {
+      savePlayer(jim)
+      const api = fakeApi()
+      openNight('nonsense')
+      render(<App api={api} turnstile={turnstile} />)
+      expect(await screen.findByRole('heading', { name: "This link doesn't work" })).toBeTruthy()
+      expect(api.getNight).not.toHaveBeenCalled()
+    })
+
+    it('shows the list, not the night again, on coming back to the Nights tab', async () => {
+      savePlayer(jim)
+      openNight(NIGHT_ID)
+      render(<App api={fakeApi()} turnstile={turnstile} />)
+      await screen.findByText('The Dice Box')
+      fireEvent.click(within(tabs()).getByRole('button', { name: 'Me' }))
+      fireEvent.click(within(tabs()).getByRole('button', { name: 'Nights' }))
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Nights')
     })
   })
 

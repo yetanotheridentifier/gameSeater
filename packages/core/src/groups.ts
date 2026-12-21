@@ -4,7 +4,7 @@
  * these same schemas.
  */
 import { z } from 'zod'
-import { displayNameSchema, playerIdSchema } from './identity.ts'
+import { displayNameSchema, playerIdSchema, tidyText } from './identity.ts'
 
 export const GROUP_LIMITS = Object.freeze({
   /** Shortest group name, in characters. */
@@ -45,7 +45,7 @@ const GROUP_NAME_CHARACTERS = /^[\p{L}\p{M}\p{N} .'’&-]+$/u
 export const groupNameSchema = z
   .string()
   .max(GROUP_LIMITS.nameInput)
-  .transform(name => name.normalize('NFC').trim().replace(/ +/g, ' '))
+  .transform(tidyText)
   .refine(name => GROUP_NAME_CHARACTERS.test(name), "use letters, digits, spaces and . ' - &")
   .refine(name => {
     const length = [...name].length

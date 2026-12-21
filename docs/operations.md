@@ -67,7 +67,7 @@ spec's target of under 2 s on a mid-range phone.
 
 D1 migrations are the numbered SQL files in `worker/migrations/` (`0001_baseline.sql`, and so on),
 applied in order and recorded in each database's `d1_migrations` table. `0001_baseline.sql` creates no
-tables; `0002_players.sql` creates `players`. The data model is in `docs/architecture.md`.
+tables; `0002_players.sql`, `0003_groups.sql` and `0004_nights.sql` create the app's. The data model is in `docs/architecture.md`.
 
 - Add one with `npx wrangler d1 migrations create DB <name>` in `worker/`, and never edit one that has
   been applied anywhere.
@@ -82,6 +82,35 @@ tables; `0002_players.sql` creates `players`. The data model is in `docs/archite
 - PR deploys apply a branch's migrations to the shared preview database before the PR merges. If a
   branch's migration is abandoned, the preview database keeps it: recreate that database (it holds
   only test data) rather than writing a migration to undo it.
+
+## Purging old nights
+
+A Cron Trigger runs each Worker's `scheduled` handler once a day at 03:17 UTC
+(`triggers.crons` in `worker/wrangler.jsonc`, `17 3 * * *`; preview and production inherit it, and
+`wrangler deploy` sets it). The handler deletes every night that is due, with the rows that refer to it
+(`purgeNights` in `worker/src/nights.ts`).
+
+- **When a night is due**: the moment 3 calendar months have passed since its start, with both times
+  read in UTC, whatever zone the night was made in. A night that started on 15 March at 19:00 UTC is due
+  on 15 June at 19:00:00.000 UTC: a run at that instant deletes it, a run a millisecond earlier does not.
+- **When the day does not exist**: it is due as the next month begins. One that started on 30 November
+  is due on 1 March at 00:00 UTC, so no night goes before its 3 months are up.
+- **When it goes**: at the first daily run after it is due, so up to a day later. "Now" is the time the
+  run was scheduled for. A missed run needs nothing: the next one deletes everything due.
+
+To check it, the dashboard lists each Worker's trigger under Settings, Trigger Events, with its past
+runs. To count what is due and still there (0 just after a run), in `worker/`:
+
+```sh
+npx wrangler d1 execute DB --env production --remote \
+  --command "SELECT COUNT(*) FROM nights WHERE starts_at_utc < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 months', '-1 day')"
+```
+
+Locally, `npx wrangler dev --test-scheduled` in `worker/` runs the handler on a request to
+`/__scheduled?cron=17+3+*+*+*`.
+
+The Workers free plan allows 5 Cron Triggers for the whole account, which gameSeater shares with other
+projects. gameSeater uses two, one for each deployed Worker.
 
 ## Local development and seeding
 
@@ -108,6 +137,9 @@ admins Jim B and Priya R, join code `seedthursdaygame`) and Sunday Boardgamers (
 members, admin Hana J, join code `seedsundaygames2`), plus one unused creation code,
 `seedcreationcode`, which seeding again makes unused again. The local invite links are in the file.
 These codes too are public test values for local databases only.
+
+`0003_nights.sql` loads one night (`...000000000201`) in Thursday Games, organised by Jim B at The Dice
+Box. It is always upcoming: it starts at 19:00 UTC on the first Thursday after the day the seed is run.
 
 To use the app as one of them, set the player in the browser's localStorage under
 `gameseater.player`, for example

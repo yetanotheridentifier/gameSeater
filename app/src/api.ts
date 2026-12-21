@@ -7,9 +7,14 @@ import {
   groupListSchema,
   groupWithCodeSchema,
   invitePreviewSchema,
+  locationListSchema,
+  nightDetailSchema,
+  nightListSchema,
   playerViewSchema,
   type CreateGroupBody,
+  type CreateNightBody,
   type InviteBody,
+  type NightList,
   type PlayerView,
   type UpdateGroupBody,
 } from '@gameseater/core'
@@ -123,6 +128,7 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
 
   const playerPath = (credentials: Credentials) => `/players/${encodeURIComponent(credentials.id)}`
   const groupPath = (groupId: string) => `/groups/${encodeURIComponent(groupId)}`
+  const nightPath = (nightId: string) => `/nights/${encodeURIComponent(nightId)}`
   const updateGroup = async (credentials: Credentials, groupId: string, change: UpdateGroupBody) =>
     parsed(await send('PATCH', groupPath(groupId), credentials, change), groupDetailSchema)
 
@@ -168,6 +174,32 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
     leaveGroup: async (credentials: Credentials, groupId: string): Promise<void> => {
       await send('POST', `${groupPath(groupId)}/leave`, credentials, undefined)
     },
+
+    /** The nights of all the player's groups (S5): upcoming, soonest first, or past, latest first. */
+    listNights: async (credentials: Credentials, which: NightList) =>
+      parsed(
+        await send('GET', which === 'past' ? '/nights?to=now' : '/nights?from=now', credentials, undefined),
+        nightListSchema,
+      ),
+    /** Fails with 404 for a night that is gone, or of a group the player is not in. */
+    getNight: async (credentials: Credentials, nightId: string) =>
+      parsed(await send('GET', nightPath(nightId), credentials, undefined), nightDetailSchema),
+    createNight: async (credentials: Credentials, groupId: string, night: CreateNightBody) =>
+      parsed(await send('POST', `${groupPath(groupId)}/nights`, credentials, night), nightDetailSchema),
+    editNight: async (credentials: Credentials, nightId: string, edit: { startsAt: string; location: string }) =>
+      parsed(await send('PATCH', nightPath(nightId), credentials, edit), nightDetailSchema),
+    cancelNight: async (credentials: Credentials, nightId: string) =>
+      parsed(await send('PATCH', nightPath(nightId), credentials, { cancel: true }), nightDetailSchema),
+    /** Deletes the night for good. Group admins only. */
+    deleteNight: async (credentials: Credentials, nightId: string): Promise<void> => {
+      await send('DELETE', nightPath(nightId), credentials, undefined)
+    },
+    /** The group's past locations that start with `typed` (FR-GN-2). */
+    listLocations: async (credentials: Credentials, groupId: string, typed: string) =>
+      parsed(
+        await send('GET', `${groupPath(groupId)}/locations?q=${encodeURIComponent(typed)}`, credentials, undefined),
+        locationListSchema,
+      ),
   }
 }
 

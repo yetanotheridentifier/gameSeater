@@ -36,15 +36,15 @@ export const playerSecretSchema = z
 const DISPLAY_NAME_CHARACTERS = /^[\p{L}\p{M}\p{N} .'’-]+$/u
 
 /** Composed (NFC), trimmed, and with each run of spaces made one space. */
-function tidyName(name: string): string {
-  return name.normalize('NFC').trim().replace(/ +/g, ' ')
+export function tidyText(text: string): string {
+  return text.normalize('NFC').trim().replace(/ +/g, ' ')
 }
 
 /** A display name: tidied, then 2 to 24 characters from the allowed set. */
 export const displayNameSchema = z
   .string()
   .max(IDENTITY_LIMITS.displayNameInput)
-  .transform(tidyName)
+  .transform(tidyText)
   .refine(name => DISPLAY_NAME_CHARACTERS.test(name), 'use letters, digits, spaces and . \' -')
   .refine(name => {
     const length = [...name].length

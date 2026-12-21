@@ -1,10 +1,11 @@
-import { parseInviteFragment, type InviteBody, type InvitePreview } from '@gameseater/core'
+import { parseInviteFragment, parseNightPath, type InviteBody, type InvitePreview } from '@gameseater/core'
 import { useEffect, useMemo, useState } from 'react'
 import { api as defaultApi, watchDailyLimit, type Api } from './api.ts'
 import Groups, { type GroupsApi } from './groups/Groups.tsx'
 import { rememberCode } from './groups/inviteCodes.ts'
 import { Join, LinkNotAvailable } from './groups/Join.tsx'
 import Me from './me/Me.tsx'
+import Nights, { type NightsApi } from './nights/Nights.tsx'
 import Welcome from './onboarding/Welcome.tsx'
 import { clearPlayer, loadPlayer, savePlayer, type StoredPlayer } from './player.ts'
 import Resting from './states/Resting.tsx'
@@ -12,7 +13,9 @@ import TabBar, { type Tab } from './TabBar.tsx'
 import { turnstile as defaultTurnstile, type TurnstileSetup } from './turnstile.ts'
 
 type Props = {
-  api?: Pick<Api, 'registerPlayer' | 'renamePlayer' | 'deletePlayer' | 'previewInvite' | 'joinGroup'> & GroupsApi
+  api?: Pick<Api, 'registerPlayer' | 'renamePlayer' | 'deletePlayer' | 'previewInvite' | 'joinGroup'> &
+    GroupsApi &
+    NightsApi
   turnstile?: TurnstileSetup
 }
 
@@ -45,7 +48,14 @@ export default function App({ api: givenApi = defaultApi, turnstile = defaultTur
   // Whether this player is already in the invite's group: null until known.
   const [alreadyMember, setAlreadyMember] = useState<boolean | null>(null)
   const [openGroupId, setOpenGroupId] = useState<string | undefined>()
+  // The night the app's share link names (`/n/<id>`): `invalid` for a link without a real ID.
+  const [openNightId, setOpenNightId] = useState(() => parseNightPath(window.location.pathname) ?? undefined)
   const rest = <Resting title={player ? TITLES[tab] : 'gameSeater'} onRetry={() => setResting(false)} />
+
+  useEffect(() => {
+    // The night's ID is never shown (FR-GN-3), so it leaves the address bar once the app has read it.
+    if (parseNightPath(window.location.pathname) !== null) window.history.replaceState(null, '', '/')
+  }, [])
 
   useEffect(() => {
     if (invite === null) return
@@ -151,15 +161,14 @@ export default function App({ api: givenApi = defaultApi, turnstile = defaultTur
         ) : tab === 'groups' ? (
           <Groups key={openGroupId} player={player} api={api} turnstile={turnstile} openGroupId={openGroupId} />
         ) : (
-          <header className="px-4 pt-[calc(env(safe-area-inset-top)+--spacing(3))]">
-            <h1 className="pt-2 pb-4 text-large-title">{TITLES[tab]}</h1>
-          </header>
+          <Nights key={openNightId} player={player} api={api} openNightId={openNightId} />
         )}
       </main>
       <TabBar
         current={tab}
         onSelect={selected => {
           setResting(false)
+          setOpenNightId(undefined)
           setOpenGroupId(undefined)
           setTab(selected)
         }}

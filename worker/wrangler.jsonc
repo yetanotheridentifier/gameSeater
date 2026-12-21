@@ -11,6 +11,11 @@
   "compatibility_date": "2026-12-08",
   "workers_dev": false,
   "preview_urls": false,
+  // The purge of nights 3 months old, once a day at 03:17 UTC (docs/operations.md). `preview` and
+  // `production` inherit it. Locally nothing fires it but a test.
+  "triggers": {
+    "crons": ["17 3 * * *"],
+  },
   "vars": {
     // The Vite dev server and `npm run preview`.
     "ALLOWED_ORIGINS": ["http://localhost:5173", "http://localhost:4173"],

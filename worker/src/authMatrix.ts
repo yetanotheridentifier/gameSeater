@@ -6,7 +6,7 @@
  *
  * Test support only: the Worker does not import this module, so none of it is deployed.
  */
-import { createGroup, join, newPlayer, register, send, type GroupFixture } from './groupFixtures.ts'
+import { createGroup, createNight, join, newPlayer, register, send, type GroupFixture } from './groupFixtures.ts'
 import { PASSING_TOKEN, type TestWorker } from './testWorker.ts'
 
 /** The callers the spec names. Every row gives a status for each, so a new kind breaks every row. */
@@ -115,7 +115,53 @@ export const matrix: readonly MatrixRow[] = [
     access: 'members',
     expect: { ...everyone(204), anonymous: 401, nonMember: 404, removedMember: 404 },
   },
+  {
+    // The nights of the caller's own groups, so a player in none gets an empty list, not a 404.
+    method: 'GET',
+    path: '/nights',
+    access: 'player',
+    expect: { ...everyone(200), anonymous: 401 },
+  },
+  {
+    // Any member organises a night (FR-GN-1).
+    method: 'POST',
+    path: '/groups/:groupId/nights',
+    access: 'members',
+    expect: { ...everyone(201), anonymous: 401, nonMember: 404, removedMember: 404 },
+    request: () => ({
+      body: { id: crypto.randomUUID(), startsAt: tomorrow(), timeZone: 'Europe/London', location: 'The Dice Box' },
+    }),
+  },
+  {
+    method: 'GET',
+    path: '/groups/:groupId/locations',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
+  },
+  {
+    method: 'GET',
+    path: '/nights/:nightId',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
+  },
+  {
+    // The night's organiser and group admins (FR-GN-4); another member can see it, so is told 403.
+    method: 'PATCH',
+    path: '/nights/:nightId',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
+    request: () => ({ body: { startsAt: tomorrow(), location: "Jim's" } }),
+  },
+  {
+    // Deleting is for group admins only: an organiser can cancel their night but not delete it.
+    method: 'DELETE',
+    path: '/nights/:nightId',
+    access: 'members',
+    expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 403, admin: 204, removedMember: 404 },
+  },
 ]
+
+const tomorrow = () => new Date(Date.now() + 24 * 3_600_000).toISOString()
 
 function inviteBody(identity: CallerIdentity) {
   return { body: { groupId: identity.params.groupId, code: identity.params.joinCode } }
@@ -123,8 +169,8 @@ function inviteBody(identity: CallerIdentity) {
 
 /**
  * What a caller sends: its identity headers, and the values it fills a row's path parameters and
- * body with. Every caller has a group: `groupId` and its current `joinCode`, and an unused
- * `creationCode` of its own.
+ * body with. Every caller has a group: `groupId`, its current `joinCode` and an upcoming night of
+ * it, `nightId`; and an unused `creationCode` of its own.
  */
 export type CallerIdentity = { headers: Record<string, string>; params: Record<string, string> }
 
@@ -136,10 +182,14 @@ export type CallerSetup = (context: CallerContext) => Promise<CallerIdentity>
 /**
  * A group made by its own admin, and the caller in their relation to it: `relate` registers the
  * caller and does whatever makes them that kind of caller. The caller fills `:playerId` with their
- * own ID and `:groupId` with the group's.
+ * own ID, `:groupId` with the group's and `:nightId` with a night of the group. The group's admin made
+ * the night, unless `relate` says the caller did.
  */
 function inGroup(
-  relate: (context: CallerContext, group: GroupFixture) => Promise<{ headers: Record<string, string>; id: string }>,
+  relate: (
+    context: CallerContext,
+    group: GroupFixture,
+  ) => Promise<{ headers: Record<string, string>; id: string; nightId?: string }>,
 ): CallerSetup {
   return async context => {
     const group = await createGroup(context)
@@ -150,6 +200,7 @@ function inGroup(
         playerId: caller.id,
         groupId: group.groupId,
         joinCode: group.joinCode,
+        nightId: caller.nightId ?? (await createNight(context.fetch, group.admin, group.groupId)),
         creationCode: await context.issueCreationCode(),
       },
     }
@@ -174,9 +225,11 @@ export const callerSetups: Record<CallerKind, CallerSetup> = {
   // Registered, but in no group: the group in the path is someone else's.
   nonMember: inGroup(context => register(context.fetch, 'Matrix Caller')),
   member: inGroup(member),
-  // Groups have no organiser role: the organiser is the member who made a night (#36). Until nights
-  // exist, an organiser is a plain member of the group.
-  organiser: inGroup(member),
+  // A plain member who made the night in the path: organiser of that night, with no role in the group.
+  organiser: inGroup(async (context, group) => {
+    const player = await member(context, group)
+    return { ...player, nightId: await createNight(context.fetch, player, group.groupId) }
+  }),
   // Made admin by the group's creator, who stays admin too.
   admin: inGroup(async (context, group) => {
     const player = await member(context, group)

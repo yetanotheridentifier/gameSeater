@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { unstable_readConfig } from 'wrangler'
 import { randomIp, startWorker, type TestWorker } from './testWorker.ts'
 
 describe('wrangler.jsonc', () => {
@@ -15,6 +16,11 @@ describe('wrangler.jsonc', () => {
   it('never points Turnstile checks anywhere but Siteverify: the URL override is for tests only', () => {
     const config = readFileSync(new URL('../wrangler.jsonc', import.meta.url).pathname, 'utf8')
     expect(config).not.toContain('TURNSTILE_SITEVERIFY_URL')
+  })
+
+  it.each(['preview', 'production'])('runs the purge once a day in %s', env => {
+    const config = unstable_readConfig({ config: new URL('../wrangler.jsonc', import.meta.url).pathname, env })
+    expect(config.triggers.crons).toEqual(['17 3 * * *'])
   })
 })
 
@@ -87,7 +93,12 @@ describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
   it('has the migrations applied to its D1 database', async () => {
     const { DB } = await server.harness.getWorker<Env>().getEnv()
     const { results } = await DB.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>()
-    expect(results.map(row => row.name)).toEqual(['0001_baseline.sql', '0002_players.sql', '0003_groups.sql'])
+    expect(results.map(row => row.name)).toEqual([
+      '0001_baseline.sql',
+      '0002_players.sql',
+      '0003_groups.sql',
+      '0004_nights.sql',
+    ])
   })
 
   it.each(allowed)('allows the origin %s', async origin => {
@@ -119,6 +130,7 @@ describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
       'POST',
       'PUT',
       'PATCH',
+      'DELETE',
     ])
     expect(response.headers.get('Access-Control-Allow-Headers')?.split(',')).toEqual([
       'Content-Type',

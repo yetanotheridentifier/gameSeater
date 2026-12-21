@@ -74,6 +74,7 @@ describe('seed runner', () => {
       { name: '0001_baseline.sql' },
       { name: '0002_players.sql' },
       { name: '0003_groups.sql' },
+      { name: '0004_nights.sql' },
     ])
   })
 
@@ -136,6 +137,39 @@ describe('seed runner', () => {
     expect(query(persist, 'SELECT code_hash, used_at FROM creation_codes')).toEqual([
       { code_hash: sha('seedcreationcode'), used_at: null },
     ])
+  })
+
+  it('loads one night of Thursday Games, always the next Thursday from tomorrow, and seeding again renews it', () => {
+    const persist = join(dir, 'state')
+    expect(seed('--persist-to', persist).status).toBe(0)
+    const nights = () =>
+      query(
+        persist,
+        `SELECT n.id, g.name AS group_name, p.display_name AS organiser, n.starts_at_utc, n.location, n.status
+         FROM nights n JOIN groups g ON g.id = n.group_id JOIN players p ON p.id = n.organiser_id`,
+      ) as { starts_at_utc: string }[]
+    const expectUpcoming = () => {
+      const [night, ...others] = nights()
+      expect(others).toEqual([])
+      expect(night).toEqual({
+        id: '00000000-0000-4000-8000-000000000201',
+        group_name: 'Thursday Games',
+        organiser: 'Jim B',
+        starts_at_utc: expect.stringMatching(/T19:00:00\.000Z$/),
+        location: 'The Dice Box',
+        status: 'open',
+      })
+      const startsAt = new Date(night!.starts_at_utc)
+      expect(startsAt.getUTCDay()).toBe(4)
+      const hoursAway = (startsAt.getTime() - Date.now()) / 3_600_000
+      expect(hoursAway).toBeGreaterThan(0)
+      expect(hoursAway).toBeLessThan(8 * 24)
+    }
+    expectUpcoming()
+
+    query(persist, "UPDATE nights SET starts_at_utc = '2026-01-01T19:00:00.000Z', status = 'cancelled'")
+    expect(seed('--persist-to', persist).status).toBe(0)
+    expectUpcoming()
   })
 
   it('fails when a seed file is bad', () => {
