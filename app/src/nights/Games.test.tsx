@@ -33,6 +33,8 @@ const brass: Suggestion = {
   minPlayers: 3,
   maxPlayers: 4,
   canEdit: false,
+  rankedBy: 5,
+  teachers: 2,
 }
 const cascadia: Suggestion = {
   id: '00000000-0000-4000-8000-000000000302',
@@ -41,6 +43,8 @@ const cascadia: Suggestion = {
   minPlayers: null,
   maxPlayers: null,
   canEdit: true,
+  rankedBy: 0,
+  teachers: 0,
 }
 const night = (suggestions: Suggestion[], overrides: Partial<Night> = {}): Night => ({
   id: NIGHT,
@@ -49,6 +53,9 @@ const night = (suggestions: Suggestion[], overrides: Partial<Night> = {}): Night
   startsAt: '2099-01-08T19:00:00.000Z',
   location: 'The Dice Box',
   status: 'open',
+  myAttendance: null,
+  attendees: [],
+  declined: 0,
   suggestions,
   canSuggest: true,
   canEdit: false,
@@ -67,6 +74,8 @@ function fakeApi(shown: Night) {
     suggestGame: vi.fn<NightsApi['suggestGame']>(async () => shown),
     editGame: vi.fn<NightsApi['editGame']>(async () => shown),
     withdrawGame: vi.fn<NightsApi['withdrawGame']>(async () => shown),
+    getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => ({ attendance: null, ranking: [] })),
+    saveMyResponse: vi.fn<NightsApi['saveMyResponse']>(async () => shown),
   }
 }
 
@@ -93,11 +102,15 @@ async function openSuggest(shown = night([brass, cascadia])) {
 }
 
 describe('the games on a night (S6)', () => {
-  it('lists them with their player ranges, and lets the player open only their own', async () => {
+  it('lists them with how many ranked and can teach each, and lets the player open only their own', async () => {
     await open(night([brass, cascadia, { ...brass, id: NIGHT, name: 'Go', preferredPlayers: 2, minPlayers: 2, maxPlayers: 2 }]))
     expect(screen.getByText('Games · 3')).toBeTruthy()
     const rows = within(screen.getByRole('list', { name: 'Games' })).getAllByRole('listitem')
-    expect(rows.map(row => row.textContent)).toEqual(['Brass: Birmingham3–4 players', 'Cascadia2–4 players', 'Go2 players'])
+    expect(rows.map(row => row.textContent)).toEqual([
+      'Brass: BirminghamRanked by 5 · 3–4 players2 can teach',
+      'CascadiaRanked by 0 · 2–4 playersNo teacher',
+      'GoRanked by 5 · 2 players2 can teach',
+    ])
     expect(rows.map(row => within(row).queryAllByRole('button').length)).toEqual([0, 1, 0])
   })
 
@@ -177,7 +190,7 @@ describe('Suggest (S8)', () => {
     expect(button('More max').disabled).toBe(true)
   })
 
-  it('says when the game is already suggested, however it is typed, and leads to it in the list', async () => {
+  it('says when the game is already suggested, however it is typed, and leads to My response, ready to rank it', async () => {
     const api = await openSuggest()
     typeName('brass birmingham')
     expect(screen.getByRole('status').textContent).toBe('Brass: Birmingham is already suggested.Rank it instead')
@@ -185,9 +198,10 @@ describe('Suggest (S8)', () => {
     expect(screen.queryByRole('group', { name: 'Best' })).toBeNull()
     fireEvent.click(button('Rank it instead'))
     expect(screen.queryByRole('dialog')).toBeNull()
-    const row = screen.getAllByRole('listitem')[0]
-    expect(document.activeElement).toBe(row)
-    expect(scrollIntoView.mock.contexts).toEqual([row])
+    expect(await screen.findByRole('heading', { level: 1, name: 'My response' })).toBeTruthy()
+    const rank = await screen.findByRole('button', { name: 'Rank Brass: Birmingham' })
+    expect(document.activeElement).toBe(rank)
+    expect(scrollIntoView.mock.contexts).toEqual([rank])
     expect(api.suggestGame).not.toHaveBeenCalled()
   })
 
@@ -302,7 +316,7 @@ describe('a group admin and other players’ games', () => {
     const rows = screen.getAllByRole('listitem')
     expect(rows.map(row => within(row).getAllByRole('button').map(({ ariaLabel }) => ariaLabel))).toEqual([
       ['Withdraw Brass: Birmingham'],
-      ['Edit Cascadia, 2–4 players'],
+      ['Edit Cascadia, ranked by 0, 2–4 players, no teacher'],
     ])
     press('Withdraw Brass: Birmingham')
     let confirm = screen.getByRole('dialog', { name: 'Withdraw Brass: Birmingham?' })
@@ -335,7 +349,7 @@ describe('a group admin and other players’ games', () => {
 describe('Edit game (S8)', () => {
   async function openEdit(shown = night([brass, cascadia])) {
     const api = await open(shown)
-    press('Edit Cascadia, 2–4 players')
+    press('Edit Cascadia, ranked by 0, 2–4 players, no teacher')
     screen.getByRole('dialog', { name: 'Edit game' })
     return api
   }
@@ -351,7 +365,7 @@ describe('Edit game (S8)', () => {
     typeName('Cascadia Junior')
     press('More max')
     fireEvent.click(button('Save'))
-    expect(await screen.findByText('2–5 players')).toBeTruthy()
+    expect(await screen.findByText('Ranked by 0 · 2–5 players')).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(api.editGame).toHaveBeenCalledWith(credentials, cascadia.id, {
       name: 'Cascadia Junior',

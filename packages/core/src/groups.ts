@@ -80,7 +80,7 @@ export const roleSchema = z.enum(['admin', 'member'])
 export type Role = z.infer<typeof roleSchema>
 
 /** One of the caller's groups, as `GET /groups` lists them (S12). */
-export const groupSummarySchema = z.strictObject({
+export const groupSummarySchema = z.object({
   id: groupIdSchema,
   name: groupNameSchema,
   memberCount: z.number().int().nonnegative(),
@@ -90,7 +90,7 @@ export type GroupSummary = z.infer<typeof groupSummarySchema>
 export const groupListSchema = z.array(groupSummarySchema)
 
 /** What an invite link shows before joining (S4, and the duplicate-name check on S1). */
-export const invitePreviewSchema = z.strictObject({
+export const invitePreviewSchema = z.object({
   id: groupIdSchema,
   name: groupNameSchema,
   memberNames: z.array(displayNameSchema),
@@ -98,13 +98,13 @@ export const invitePreviewSchema = z.strictObject({
 export type InvitePreview = z.infer<typeof invitePreviewSchema>
 
 /** A group as its members see it (S13). Never a code or its hash. */
-export const groupDetailSchema = z.strictObject({
+export const groupDetailSchema = z.object({
   id: groupIdSchema,
   name: groupNameSchema,
   role: roleSchema,
   /** When the current join code was made: a link made before then no longer works. */
   codeIssuedAt: z.string(),
-  members: z.array(z.strictObject({ id: playerIdSchema, displayName: displayNameSchema, role: roleSchema })),
+  members: z.array(z.object({ id: playerIdSchema, displayName: displayNameSchema, role: roleSchema })),
 })
 export type GroupDetail = z.infer<typeof groupDetailSchema>
 
@@ -112,7 +112,7 @@ export type GroupDetail = z.infer<typeof groupDetailSchema>
  * The answer to creating a group or rotating its code: the group, plus the new join code. The only
  * time the server sends a code, since it keeps only the hash.
  */
-export const groupWithCodeSchema = z.strictObject({ group: groupDetailSchema, joinCode: codeSchema })
+export const groupWithCodeSchema = z.object({ group: groupDetailSchema, joinCode: codeSchema })
 export type GroupWithCode = z.infer<typeof groupWithCodeSchema>
 
 /** The invite link for a group: the code sits after `#`, so it never reaches a server or a Referer. */

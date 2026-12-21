@@ -18,6 +18,7 @@ import {
   updateNightBodySchema,
   type NightDetail,
   type NightSummary,
+  type Reply,
   type Role,
 } from '@gameseater/core'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
@@ -25,8 +26,11 @@ import { parseBody } from './body.ts'
 import { notFound, now, requireMember, type MemberVariables } from './groups.ts'
 import { requirePlayer } from './identity.ts'
 
-/** A night as one member sees it, and whether they manage it: its organiser, or an admin of its group. */
-type SeenNight = { night: NightDetail; manages: boolean }
+/**
+ * A night as one member sees it; whether they organise it; and whether they manage it, as its organiser
+ * or an admin of its group.
+ */
+type SeenNight = { night: NightDetail; organises: boolean; manages: boolean }
 export type NightsEnv = { Bindings: Env; Variables: MemberVariables & SeenNight }
 
 export const nights = new Hono<NightsEnv>()
@@ -38,9 +42,20 @@ type SummaryRow = {
   starts_at_utc: string
   location: string
   status: NightSummary['status']
+  my_attendance: Reply | null
 }
 
-const SUMMARY_COLUMNS = 'n.id, n.group_id, g.name AS group_name, n.starts_at_utc, n.location, n.status'
+/** Goes with `OWN_REPLY`, which gives the viewer's own reply. */
+const SUMMARY_COLUMNS =
+  'n.id, n.group_id, g.name AS group_name, n.starts_at_utc, n.location, n.status, own.attendance AS my_attendance'
+const OWN_REPLY = 'LEFT JOIN responses own ON own.night_id = n.id AND own.player_id = m.player_id'
+
+/**
+ * Replies (`r`) from players who are still members (`m`) of the night's group. Whatever shows or counts
+ * players' replies reads them through this, so someone who has left never appears.
+ */
+export const CURRENT_REPLIES = `responses r JOIN nights n ON n.id = r.night_id
+  JOIN memberships m ON m.group_id = n.group_id AND m.player_id = r.player_id AND m.removed_at IS NULL`
 
 const summary = (row: SummaryRow): NightSummary => ({
   id: row.id,
@@ -49,6 +64,7 @@ const summary = (row: SummaryRow): NightSummary => ({
   startsAt: row.starts_at_utc,
   location: row.location,
   status: row.status,
+  myAttendance: row.my_attendance,
 })
 
 type SuggestionRow = {
@@ -58,11 +74,16 @@ type SuggestionRow = {
   min_players: number | null
   max_players: number | null
   suggested_by: string
+  ranked_by: number
+  teachers: number
 }
+
+type ReplyRow = { display_name: string; attendance: Reply }
 
 /**
  * The night as `playerId`, a current member of its group, sees it, with its games in the order they
- * were suggested; undefined if they are not a member.
+ * were suggested; undefined if they are not a member. Of other players' responses it holds the names of
+ * those coming, and counts: never a ranking (FR-RP-6).
  */
 export async function seenNight(db: D1Database, nightId: string, playerId: string): Promise<SeenNight | undefined> {
   const row = await db
@@ -70,24 +91,48 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
       `SELECT ${SUMMARY_COLUMNS}, n.tz, n.organiser_id, m.role FROM nights n
        JOIN groups g ON g.id = n.group_id
        JOIN memberships m ON m.group_id = n.group_id AND m.player_id = ? AND m.removed_at IS NULL
+       ${OWN_REPLY}
        WHERE n.id = ?`,
     )
     .bind(playerId, nightId)
     .first<SummaryRow & { tz: string; organiser_id: string; role: Role }>()
   if (!row) return undefined
-  const { results: games } = await db
-    .prepare(
-      `SELECT id, name, preferred_players, min_players, max_players, suggested_by FROM suggestions
-       WHERE night_id = ? AND withdrawn_at IS NULL ORDER BY created_at, id`,
-    )
-    .bind(nightId)
-    .all<SuggestionRow>()
+  const [gameRows, replyRows] = await db.batch([
+    db
+      .prepare(
+        `SELECT s.id, s.name, s.preferred_players, s.min_players, s.max_players, s.suggested_by,
+           COALESCE(c.ranked_by, 0) AS ranked_by, COALESCE(c.teachers, 0) AS teachers
+         FROM suggestions s
+         LEFT JOIN (
+           SELECT f.suggestion_id, COUNT(*) AS ranked_by, SUM(f.can_teach) AS teachers FROM ${CURRENT_REPLIES}
+           JOIN preferences f ON f.night_id = r.night_id AND f.player_id = r.player_id
+           WHERE r.night_id = ?1 AND r.attendance <> 'no' GROUP BY f.suggestion_id
+         ) c ON c.suggestion_id = s.id
+         WHERE s.night_id = ?1 AND s.withdrawn_at IS NULL ORDER BY s.created_at, s.id`,
+      )
+      .bind(nightId),
+    db
+      .prepare(
+        `SELECT p.display_name, r.attendance FROM ${CURRENT_REPLIES} JOIN players p ON p.id = r.player_id
+         WHERE r.night_id = ? ORDER BY m.joined_at, r.player_id`,
+      )
+      .bind(nightId),
+  ])
+  const games = (gameRows?.results ?? []) as SuggestionRow[]
+  const replies = (replyRows?.results ?? []) as ReplyRow[]
+  const coming = (attendance: 'yes' | 'maybe') =>
+    replies
+      .filter(reply => reply.attendance === attendance)
+      .map(reply => ({ displayName: reply.display_name, attendance }))
   const isAdmin = row.role === 'admin'
-  const manages = isAdmin || row.organiser_id === playerId
+  const organises = row.organiser_id === playerId
+  const manages = isAdmin || organises
   const canSuggest =
     row.status === 'open' && !nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, new Date())
   const night: NightDetail = {
     ...summary(row),
+    attendees: [...coming('yes'), ...coming('maybe')],
+    declined: replies.filter(reply => reply.attendance === 'no').length,
     suggestions: games.map(game => ({
       id: game.id,
       name: game.name,
@@ -95,12 +140,14 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
       minPlayers: game.min_players,
       maxPlayers: game.max_players,
       canEdit: canSuggest && game.suggested_by === playerId,
+      rankedBy: game.ranked_by,
+      teachers: game.teachers,
     })),
     canSuggest,
     canEdit: manages && row.status !== 'cancelled',
     canDelete: isAdmin,
   }
-  return { night, manages }
+  return { night, organises, manages }
 }
 
 /** Answers with the night as it now stands, or 404 if it has just gone. */
@@ -109,6 +156,8 @@ export async function answerNight(c: Context<NightsEnv>, nightId: string, status
   return seen ? c.json(seen.night satisfies NightDetail, status) : notFound(c)
 }
 
+/** The night is locked, cancelled or past (`canSuggest`), so its games and responses stay as they are. */
+export const nightClosed = (c: Context) => c.json({ error: 'night-closed' }, 409)
 export const invalidQuery = (c: Context) => c.json({ error: 'invalid-query' }, 400)
 
 /**
@@ -127,6 +176,7 @@ nights.get('/nights', requirePlayer, async c => {
   const { results } = await c.env.DB.prepare(
     `SELECT ${SUMMARY_COLUMNS}, n.tz FROM memberships m
      JOIN groups g ON g.id = m.group_id JOIN nights n ON n.group_id = m.group_id
+     ${OWN_REPLY}
      WHERE m.player_id = ? AND m.removed_at IS NULL AND ${when}, n.id`,
   )
     .bind(c.var.player.id, past ? at.toISOString() : certainlyPastBefore(at))
@@ -185,6 +235,7 @@ export const requireNight: MiddlewareHandler<NightsEnv> = async (c, next) => {
   const seen = nightId.success ? await seenNight(c.env.DB, nightId.data, c.var.player.id) : undefined
   if (!seen) return notFound(c)
   c.set('night', seen.night)
+  c.set('organises', seen.organises)
   c.set('manages', seen.manages)
   await next()
 }

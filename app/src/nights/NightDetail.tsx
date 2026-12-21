@@ -1,16 +1,20 @@
-import { nightIdSchema, nightLink, nightTime, type NightDetail as Night } from '@gameseater/core'
+import { nightIdSchema, nightLink, nightTime, type NightDetail as Night, type Reply } from '@gameseater/core'
 import { useEffect, useState } from 'react'
 import { ApiError } from '../api.ts'
 import { ActionSheet } from '../dialogs.tsx'
-import { Ban, ChevronRight, Link, Pencil, Pin, Share, Trash } from '../icons.tsx'
+import { Ban, ChevronRight, Link, Lock, Pencil, Pin, Share, Trash, Users } from '../icons.tsx'
 import type { StoredPlayer } from '../player.ts'
 import ScreenHeader, { headerButton } from '../ScreenHeader.tsx'
 import { shareLink } from '../shareLink.ts'
 import StateMessage from '../states/StateMessage.tsx'
-import { footerAction, listRow, sheetAction, toast } from '../ui.ts'
+import { footerAction, listRow, primaryButton, sheetAction, toast } from '../ui.ts'
 import { useConfirm } from '../useConfirm.ts'
+import { AttendanceControl } from './Attendance.tsx'
+import Attendees from './Attendees.tsx'
 import Games from './Games.tsx'
+import MyResponse from './MyResponse.tsx'
 import NightForm from './NightForm.tsx'
+import { comingCounts } from './nightText.ts'
 import type { NightsApi } from './Nights.tsx'
 
 type Props = {
@@ -22,9 +26,9 @@ type Props = {
 }
 
 /**
- * S6, Night: when and where, the share link (FR-GN-6), Edit night for whoever manages it (FR-GN-4), and
- * the games suggested (FR-GS-1). A night the server does not give this player shows that the link does
- * not work (S16).
+ * S6, Night: when and where, the share link (FR-GN-6), a one-tap reply (FR-RP-1), who is coming, Edit
+ * night for whoever manages it (FR-GN-4), the games suggested (FR-GS-1), and My response (S9). A night the
+ * server does not give this player shows that the link does not work (S16).
  */
 export default function NightDetail({ player, nightId, api, onBack }: Props) {
   const { id, secret } = player
@@ -33,6 +37,11 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
   const [failure, setFailure] = useState<'unavailable' | 'connection' | null>(isId ? null : 'unavailable')
   const [editing, setEditing] = useState(false)
   const [copied, setCopied] = useState(false)
+  /** The screen open over the night: who's coming, or My response, perhaps to rank one game. */
+  const [over, setOver] = useState<'attendees' | { rank?: string } | null>(null)
+  /** A reply on its way to the server. */
+  const [replying, setReplying] = useState<Reply | null>(null)
+  const [replyFailed, setReplyFailed] = useState(false)
 
   useEffect(() => {
     if (!isId) return
@@ -65,6 +74,44 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
   if (night.status === 'cancelled') {
     return <CancelledNight night={night} date={date} time={time} onBack={onBack} onDeleteNight={deleteNight} />
   }
+  if (over === 'attendees') return <Attendees night={night} onBack={() => setOver(null)} />
+  if (over) {
+    return (
+      <MyResponse
+        player={player}
+        nightId={night.id}
+        api={api}
+        foundId={over.rank}
+        onClose={now => {
+          if (now) setNight(now)
+          setOver(null)
+        }}
+      />
+    )
+  }
+
+  /** Saves a reply at one tap, with the ranking as it was: a response is always saved whole. */
+  async function reply(attendance: Reply, current: Night) {
+    if (replying || attendance === current.myAttendance) return
+    setReplying(attendance)
+    setReplyFailed(false)
+    try {
+      const { ranking } = await api.getMyResponse({ id, secret }, current.id)
+      setNight(await api.saveMyResponse({ id, secret }, current.id, { attendance, ranking }))
+    } catch (error) {
+      // A refusal means the night moved on, so shows it as it is now.
+      const now =
+        error instanceof ApiError && error.status === 409
+          ? await api.getNight({ id, secret }, current.id).catch(() => null)
+          : null
+      if (now) setNight(now)
+      setReplyFailed(now?.canSuggest !== false)
+    }
+    setReplying(null)
+  }
+
+  const coming = comingCounts(night)
+  const locked = night.status === 'locked'
 
   return (
     <div className="flex h-full flex-col">
@@ -83,6 +130,14 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
         }
       />
       <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pt-4">
+        {locked && (
+          <p role="status" className="flex items-center gap-2 text-callout">
+            <span className="flex-none text-ink-muted">
+              <Lock />
+            </span>
+            Responses are locked.
+          </p>
+        )}
         <div>
           <h2 className="text-title">{`${date} · ${time}`}</h2>
           <p className="flex items-center gap-1 text-callout text-ink-muted">
@@ -97,6 +152,28 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
             Copied. Paste it into your group chat.
           </div>
         )}
+        {night.canSuggest && (
+          <AttendanceControl value={replying ?? night.myAttendance} onSelect={attendance => reply(attendance, night)} />
+        )}
+        {replyFailed && (
+          <div role="status" className={`${toast} shrink-0`}>
+            Couldn&apos;t save. Try again.
+          </div>
+        )}
+        <button
+          type="button"
+          className="flex min-h-touch-min w-full shrink-0 items-center gap-3 rounded-md bg-surface px-4 text-left text-callout focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          onClick={() => setOver('attendees')}
+        >
+          <span className="flex-none text-ink-muted">
+            <Users size={20} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <b className="font-semibold">{`${coming.yes} coming`}</b>
+            {coming.maybe > 0 && ` · ${coming.maybe} maybe`}
+          </span>
+          <ChevronRight className="flex-none text-control-border" />
+        </button>
         {night.canEdit && (
           <div className="overflow-hidden rounded-md bg-surface">
             <button type="button" className={`${listRow} text-accent`} onClick={() => setEditing(true)}>
@@ -106,8 +183,15 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
             </button>
           </div>
         )}
-        <Games night={night} player={player} api={api} onChanged={setNight} />
+        <Games night={night} player={player} api={api} onChanged={setNight} onRankGame={rank => setOver({ rank })} />
       </div>
+      {(night.canSuggest || locked) && (
+        <div className="border-t border-separator bg-surface px-4 py-2">
+          <button type="button" className={primaryButton} onClick={() => setOver({})}>
+            My response
+          </button>
+        </div>
+      )}
       {editing && (
         <EditNight
           night={night}

@@ -145,6 +145,9 @@ Box. It is always upcoming: it starts at 19:00 UTC on the first Thursday after t
 its group's members (Jim B suggested Brass: Birmingham and Codenames). Seeding again restores any that
 were edited or withdrawn.
 
+`0005_responses.sql` loads a response to that night from each of the nine members: six Yes, two Maybe and
+one No (Gus L), with rankings that give the counts the night design shows. Seeding again puts them back.
+
 To use the app as one of them, set the player in the browser's localStorage under
 `gameseater.player`, for example
 `{"id":"00000000-0000-4000-8000-000000000002","secret":"5eed0000000000000000000000000002","displayName":"Sam K","registered":true}`,
@@ -166,9 +169,10 @@ only because the guard turned the test red. The smoke test also asserts the page
 production CSP, so the check cannot pass against a server that sends none.
 
 The production build calls the production Worker's origin, the only API origin its CSP allows besides
-the preview Worker's, so a page test cannot reach the local Worker. `e2e/onboarding.spec.ts` answers
-every request to a `workers.dev` origin inside Playwright instead (none leaves the machine), and checks
-what the page sent; the Worker's side is tested in `worker/src/players.test.ts`.
+the preview Worker's, so a page test cannot reach the local Worker. Page tests answer every request to a
+`workers.dev` origin inside Playwright instead (none leaves the machine), and check what the page sent;
+the Worker's side is tested in `worker/src`. `e2e/fakeWorker.ts` is the stand-in the night and response
+tests share: it remembers the nights, games and response the page saves.
 
 `npm run check` does not run e2e: it needs a browser and system libraries, and it is slower. CI runs
 `npm run e2e` as the last steps of the `check` job, so the required status check covers it. A failed run

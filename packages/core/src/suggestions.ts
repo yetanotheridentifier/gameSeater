@@ -57,11 +57,14 @@ export type UpdateSuggestionBody = z.infer<typeof updateSuggestionBodySchema>
 export type GameDetails = Omit<CreateSuggestionBody, 'id'>
 
 /** A suggested game as one member sees it on a night (S6). */
-export const suggestionSchema = z.strictObject({
+export const suggestionSchema = z.object({
   id: suggestionIdSchema,
   ...game,
   /** The caller suggested it and the night still takes changes: they may edit and withdraw it. */
   canEdit: z.boolean(),
+  /** How many of the members who said Yes or Maybe ranked it, and how many of those can teach it (FR-RP-6). */
+  rankedBy: z.number().int().nonnegative(),
+  teachers: z.number().int().nonnegative(),
 })
 export type Suggestion = z.infer<typeof suggestionSchema>
 

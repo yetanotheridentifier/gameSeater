@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { GroupDetail, GroupSummary, NightDetail, NightSummary } from '@gameseater/core'
+import type { GroupDetail, GroupSummary, MyResponse, NightDetail, NightSummary } from '@gameseater/core'
 import { ApiError } from './api.ts'
 import App from './App.tsx'
 import { loadPlayer, savePlayer } from './player.ts'
@@ -43,6 +43,8 @@ function fakeApi() {
     suggestGame: vi.fn(async () => night),
     editGame: vi.fn(async () => night),
     withdrawGame: vi.fn(async () => night),
+    getMyResponse: vi.fn(async (): Promise<MyResponse> => ({ attendance: null, ranking: [] })),
+    saveMyResponse: vi.fn(async () => night),
   }
 }
 
@@ -54,6 +56,9 @@ const night: NightDetail = {
   startsAt: '2099-01-08T19:00:00.000Z',
   location: 'The Dice Box',
   status: 'open',
+  myAttendance: null,
+  attendees: [],
+  declined: 0,
   suggestions: [],
   canSuggest: true,
   canEdit: false,

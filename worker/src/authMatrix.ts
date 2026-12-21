@@ -203,6 +203,29 @@ export const matrix: readonly MatrixRow[] = [
     expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 403, admin: 200, removedMember: 404 },
     request: () => ({ body: { withdraw: true } }),
   },
+  {
+    method: 'GET',
+    path: '/nights/:nightId/my-response',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
+  },
+  {
+    method: 'PUT',
+    path: '/nights/:nightId/my-response',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
+    request: ({ params }) => ({
+      body: { attendance: 'yes', ranking: [{ gameId: params.suggestionId, rank: 1, canTeach: false }] },
+    }),
+  },
+  {
+    // Everyone's rankings are for the night's organiser alone (FR-RP-6, NFR-5): an admin who does not
+    // organise the night is refused like any other member.
+    method: 'GET',
+    path: '/nights/:nightId/responses',
+    access: 'members',
+    expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 200, admin: 403, removedMember: 404 },
+  },
 ]
 
 const tomorrow = () => new Date(Date.now() + 24 * 3_600_000).toISOString()

@@ -5,9 +5,14 @@
  */
 import type { ReactNode } from 'react'
 
-type IconProps = { size?: number | undefined; className?: string | undefined; children: ReactNode }
+type IconProps = {
+  size?: number | undefined
+  strokeWidth?: number | undefined
+  className?: string | undefined
+  children: ReactNode
+}
 
-function Icon({ size = 24, className, children }: IconProps) {
+function Icon({ size = 24, strokeWidth = 2, className, children }: IconProps) {
   return (
     <svg
       width={size}
@@ -15,7 +20,7 @@ function Icon({ size = 24, className, children }: IconProps) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -121,8 +126,77 @@ export const ChevronLeft = () => (
   </Icon>
 )
 
-export const Warning = () => (
+export const ChevronUp = () => (
   <Icon size={20}>
+    <path d="m18 15-6-6-6 6" />
+  </Icon>
+)
+
+export const ChevronDown = () => (
+  <Icon size={20}>
+    <path d="m6 9 6 6 6-6" />
+  </Icon>
+)
+
+/** Drawn a little heavier than the rest, as the designs do. */
+export const Check = ({ size, strokeWidth = 2.5 }: { size: number; strokeWidth?: number }) => (
+  <Icon size={size} strokeWidth={strokeWidth}>
+    <path d="M20 6 9 17l-5-5" />
+  </Icon>
+)
+
+export const Help = ({ size }: { size: number }) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
+    <path d="M12 17h.01" />
+  </Icon>
+)
+
+export const Cross = ({ size }: { size: number }) => (
+  <Icon size={size}>
+    <path d="M18 6 6 18M6 6l12 12" />
+  </Icon>
+)
+
+export const CirclePlus = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 8v8M8 12h8" />
+  </Icon>
+)
+
+export const CircleMinus = () => (
+  <Icon size={20}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M8 12h8" />
+  </Icon>
+)
+
+/** Six dots: drag to reorder. */
+export const Grip = () => (
+  <Icon>
+    {[6, 12, 18].flatMap(y => [9, 15].map(x => <circle key={`${x} ${y}`} cx={x} cy={y} r="1" />))}
+  </Icon>
+)
+
+export const Lock = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="4" y="11" width="16" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </Icon>
+)
+
+/** Can teach. */
+export const GraduationCap = () => (
+  <Icon size={18}>
+    <path d="M22 10 12 5 2 10l10 5 10-5z" />
+    <path d="M6 12v5c3 2 9 2 12 0v-5" />
+  </Icon>
+)
+
+export const Warning = ({ size = 20 }: { size?: number }) => (
+  <Icon size={size}>
     <path d="M12 3 2 20h20L12 3z" />
     <path d="M12 10v4M12 17h.01" />
   </Icon>

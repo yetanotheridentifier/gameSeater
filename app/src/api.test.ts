@@ -166,12 +166,15 @@ describe('the night calls', () => {
     startsAt: '2027-01-07T19:00:00.000Z',
     location: 'The Dice Box',
     status: 'open' as const,
+    myAttendance: 'maybe' as const,
   }
   const game = { name: 'Heat', preferredPlayers: 5, minPlayers: null, maxPlayers: 6 }
   const gameId = '00000000-0000-4000-8000-000000000301'
   const detail = {
     ...night,
-    suggestions: [{ id: gameId, ...game, canEdit: true }],
+    attendees: [{ displayName: 'Jim B', attendance: 'maybe' as const }],
+    declined: 1,
+    suggestions: [{ id: gameId, ...game, canEdit: true, rankedBy: 1, teachers: 0 }],
     canSuggest: true,
     canEdit: true,
     canDelete: false,
@@ -215,6 +218,32 @@ describe('the night calls', () => {
       ['PATCH', `/suggestions/${gameId}`, JSON.stringify({ withdraw: true })],
     ])
     calls.forEach(expectSecretOnlyInItsHeader)
+  })
+
+  it('read the player’s own response, and save the whole of it at once', async () => {
+    const response = { attendance: 'yes' as const, ranking: [{ gameId, rank: 1, canTeach: true }] }
+    const reading = recorder(200, response)
+    expect(await reading.api.getMyResponse(me, night.id)).toEqual(response)
+    const saving = recorder(200, detail)
+    expect(await saving.api.saveMyResponse(me, night.id, response)).toEqual(detail)
+    const calls = [...reading.calls, ...saving.calls]
+    expect(calls.map(({ url, init }) => [init.method, url.slice(BASE.length), init.body])).toEqual([
+      ['GET', `/nights/${night.id}/my-response`, undefined],
+      ['PUT', `/nights/${night.id}/my-response`, JSON.stringify(response)],
+    ])
+    calls.forEach(expectSecretOnlyInItsHeader)
+  })
+
+  it('open a night whose answer has fields this version does not know, and still refuse a wrong one', async () => {
+    const later = {
+      ...detail,
+      theme: 'co-op',
+      attendees: [{ ...detail.attendees[0], late: true }],
+      suggestions: [{ ...detail.suggestions[0], expansions: ['Heavy Rain'] }],
+    }
+    expect(await recorder(200, later).api.getNight(me, night.id)).toEqual(detail)
+    expect(await recorder(200, [{ ...night, theme: 'co-op' }]).api.listNights(me, 'upcoming')).toEqual([night])
+    await expect(recorder(200, { ...later, declined: 'one' }).api.getNight(me, night.id)).rejects.toBeInstanceOf(ApiError)
   })
 
   it('ask for locations and game names with what was typed encoded in the query', async () => {

@@ -107,7 +107,7 @@ How identity works is in `architecture.md`. The controls:
 | Secret only in a header | every request sends it in `X-Player-Secret`, registration included: never a URL, body or cookie; requests omit credentials and the referrer | `app/src/api.test.ts`, `e2e/onboarding.spec.ts` |
 | Never echoed | no response body or header carries the secret or its hash, on success or failure | `worker/src/players.test.ts` (every request) |
 | Never logged | the Worker logs nothing about a request but, on an unhandled error, its method, route pattern and error name; `wrangler.jsonc` enables no Workers Logs, Logpush or Tail Workers | `worker/src/players.test.ts` (reads the runtime's logs after every request, a failing one included), `worker/src/index.test.ts` |
-| Deleted players are gone | Delete me erases the name and the hash; the ID then gets 401 everywhere and cannot be registered again | `worker/src/players.test.ts` |
+| Deleted players are gone | Delete me erases the name and the hash, leaves every group and deletes the player's responses; the ID then gets 401 everywhere and cannot be registered again | `worker/src/players.test.ts`, `worker/src/responses.test.ts` |
 | Same answer for every failure | unknown ID, deleted player, wrong secret and malformed headers all get 401; acting on another player's ID gets 404 | `worker/src/players.test.ts`, the matrix |
 
 **Why a fast hash is enough.** Slow password hashes (bcrypt, scrypt, Argon2) exist because passwords
@@ -188,6 +188,9 @@ current join code and an unused creation code of its own:
 | `GET /groups/:groupId/games` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `PATCH /suggestions/:suggestionId` (edit someone else's game) | members | 401 | 404 | 403 | 403 | 403 | 404 |
 | `PATCH /suggestions/:suggestionId` (withdraw someone else's game) | members | 401 | 404 | 403 | 403 | 200 | 404 |
+| `GET /nights/:nightId/my-response` | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `PUT /nights/:nightId/my-response` | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `GET /nights/:nightId/responses` | members | 401 | 404 | 403 | 200 | 403 | 404 |
 
 A member who is not an admin gets 403 from `PATCH /groups/:groupId`, and from changing a night they
 do not manage: they can already see the group and the night, so 403 reveals nothing. Likewise only the
@@ -207,6 +210,14 @@ members, in the lists, by ID or as suggestions. `worker/src/suggestions.test.ts`
 who can change their game, and a suggester who has left the group, another group's game and an unknown
 one, which all get 404. It also checks that being an admin of another group, or having once been an admin
 of this one, gives no right to withdraw, and that one group's game names are never offered in another.
+
+**Rankings are private** (FR-RP-6, NFR-5). `my-response` takes no player ID, so it can only be the
+caller's own. Everyone's rankings go to the night's organiser alone: any other member gets 403, an admin
+who does not organise the night included. The night every member reads carries the names of those who said
+Yes or Maybe, a count of those who said No, and counts for each game. `worker/src/responses.test.ts` reads
+that answer as each kind of member and finds no rank, no player ID and no name of anyone who declined. The
+counts can still give a ranking away in a very small group: if one player has replied, "Ranked by 1" is
+theirs, though never in what order.
 
 ## Nights and retention
 

@@ -4,7 +4,7 @@
  * API later) validates it here first.
  */
 import { z } from 'zod'
-import type { OptimiserInput } from './types.ts'
+import type { OptimiserInput, RankedGame } from './types.ts'
 
 // Zod compiles schemas with `new Function` when it may. The app's CSP forbids that, and the probe
 // alone is reported as a violation, so Zod runs without it everywhere.
@@ -52,18 +52,25 @@ const rankedGameSchema = z.strictObject({
   canTeach: z.boolean(),
 })
 
-const playerSchema = z.strictObject({
-  id,
-  attendance: z.enum(['yes', 'maybe']),
-  ranking: z
-    .array(rankedGameSchema)
+/**
+ * A list of ranked games, in any order, whose ranks are exactly 1 to n (FR-RP-2). The one statement of
+ * that rule: a player's saved response (responses.ts) is held to it too.
+ */
+export const rankingOf = <T extends z.ZodType<RankedGame>>(rankedGame: T) =>
+  z
+    .array(rankedGame)
     .max(OPTIMISER_LIMITS.games)
     .refine((ranking) => new Set(ranking.map((r) => r.gameId)).size === ranking.length, {
       message: 'ranks a game more than once',
     })
     .refine((ranking) => ranking.map((r) => r.rank).sort((a, b) => a - b).every((rank, i) => rank === i + 1), {
       message: 'ranks must be 1 to n with no gaps or repeats',
-    }),
+    })
+
+const playerSchema = z.strictObject({
+  id,
+  attendance: z.enum(['yes', 'maybe']),
+  ranking: rankingOf(rankedGameSchema),
 })
 
 const weight = z.number().min(0).max(OPTIMISER_LIMITS.weight)

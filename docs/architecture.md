@@ -7,8 +7,8 @@ flow of a request.
 
 | Package | Holds |
 | --- | --- |
-| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the group, night and suggestion schemas (`groups.ts`, `nights.ts`, `suggestions.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
-| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts`, `src/groups.ts`, `src/nights.ts` and `src/suggestions.ts` hold the endpoints, and `src/index.ts` also runs the daily purge of old nights; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
+| `packages/core` | Pure TypeScript shared by the app and the Worker: the identity schemas (`identity.ts`), the group, night, suggestion and response schemas (`groups.ts`, `nights.ts`, `suggestions.ts`, `responses.ts`), the API caps (`limits.ts`: body size, suggestions a night, text fields), the optimiser (`optimiser/`). Request bodies and their caps are stated here once |
+| `worker` | The API: a Hono app on Cloudflare Workers with one D1 database (`DB`) and two rate-limit bindings. `src/players.ts`, `src/groups.ts`, `src/nights.ts`, `src/suggestions.ts` and `src/responses.ts` hold the endpoints, and `src/index.ts` also runs the daily purge of old nights; `src/identity.ts` authenticates callers; `src/body.ts` validates bodies with the core schemas; `src/limits.ts` caps bodies and rate-limits writes; `src/turnstile.ts` checks Turnstile tokens; `src/errors.ts` answers unhandled errors |
 | `app` | The PWA. `src/api.ts` is the only module that calls the Worker; `src/player.ts` keeps this device's identity in localStorage; screens live under `src/onboarding/`, `src/nights/`, `src/groups/` and `src/me/`, shared states under `src/states/`, sheets and dialogs in `src/dialogs.tsx`; `src/TurnstileWidget.tsx` renders Cloudflare's widget |
 
 ## Identity
@@ -63,8 +63,8 @@ An admin can rename the group (API only, no screen), make a new invite link, mak
 admin (there can be several), and remove a member. Removal is not a ban: a removed member can rejoin
 with a current link, so the admin rotates the code to keep them out. Any member can leave, except
 the last admin while others remain (409 `last-admin`), so a group always has an admin. Deleting a
-player takes them out of every group. Groups have no organiser role: the organiser is the member who
-made a night.
+player takes them out of every group and deletes their responses. Groups have no
+organiser role: the organiser is the member who made a night.
 
 ## Nights
 
@@ -111,8 +111,8 @@ of the defaults). Anything that needs the counts, the optimiser's input included
 
 A night holds one game of each name (FR-GS-3), compared by `nameKey`: case, spaces, punctuation and
 signs such as ™ do not count, in any script; accents do, so "Café" is not "Cafe". The form compares what is typed
-with the night's games and, on a match, offers "Rank it instead", which closes the form and shows that
-game in the list. The server refuses a duplicate the form could not know about, and the app then
+with the night's games and, on a match, offers "Rank it instead", which opens My response with that
+game in view and focused, ready to rank. The server refuses a duplicate the form could not know about, and the app then
 reloads the night, so the same prompt appears.
 
 While a name is typed, the form offers up to 10 names of games suggested on the group's nights (FR-GS-6),
@@ -138,7 +138,43 @@ checks its status.
 - The unique index covers live games only, so the name is free at once, for anyone, under a new ID.
 - The cost is that every query that lists, counts or changes games must say `withdrawn_at IS NULL`, and
   that anything tied to a live game does not go by itself: a cascade fires only when the night is
-  deleted, so whatever refers to a suggestion is removed by the statement that withdraws it.
+  deleted, so whatever refers to a suggestion is removed by the transaction that withdraws it. That one
+  takes the game out of every ranking and moves up each player's games below it.
+
+## Responses
+
+A response is a player's Yes, Maybe or No to a night, the games they would play in order, and which of
+those they can teach (FR-RP-1 to 6). It is saved whole, in one request that replaces the one before. The
+Worker writes it in one transaction whose every statement asks that the night is open and every ranked
+game is a live one of that night, so a response is stored entirely or not at all, even as the night
+locks or a game is withdrawn. Responses close when suggestions do (`canSuggest`).
+
+Ranks run from 1 with no gaps or ties. `rankingOf` in `packages/core/src/optimiser/schema.ts` is the one
+statement of that, used for the request, the answers and the optimiser's input. A No keeps its ranking,
+in case the player changes back, but it counts for nothing until they do.
+
+**Who sees what.** A ranking is seen by its own player and by the night's organiser, who gets them all
+from `GET /nights/:nightId/responses`; an admin who does not organise the night is refused. Every member
+sees, on the night, the names of those who said Yes or Maybe, how many said No, and for each game how
+many ranked it and how many of them can teach it.
+
+Whatever shows or counts players' replies reads them through `CURRENT_REPLIES` in `worker/src/nights.ts`,
+which joins to current members. A player who leaves or is removed disappears from the night, and their
+response returns if they rejoin while the night is still there.
+
+In the app, My response (`app/src/nights/MyResponse.tsx`) keeps changes on the screen until Save. Going
+back with unsaved changes asks whether to save or discard them. If a ranked game was withdrawn meanwhile,
+the save is refused, and the app drops that game, says so and lets the player check before saving again;
+if the night closed, it shows what was last saved. The Yes, Maybe and No buttons on the night itself
+save at one tap, sending the ranking as it stood.
+
+Games are ranked in `Ranking.tsx`: + adds one at the end, and a handle drags it, with pointer events
+rather than a library. The game's name opens a sheet with Move up, Move down and Remove, which needs no
+dragging and works by keyboard and screen reader (NFR-9); every move is announced and keeps the focus
+with the game.
+
+My response is the full height of the phone: a screen marked `data-full-screen` hides the tab bar
+(`App.tsx`).
 
 ## Data model
 
@@ -211,17 +247,40 @@ A unique index on `(night_id, name_key)` covers live games only; a second on `(n
 serves the list and the cascade. The spec's `bgg_id` column is not there: it comes with the
 BoardGameGeek search.
 
+### `responses` and `preferences` (`worker/migrations/0006_responses.sql`)
+
+| Column of `responses` | Notes |
+| --- | --- |
+| `night_id`, `player_id` | The primary key: one response each. The night is `ON DELETE CASCADE` |
+| `attendance` | `yes`, `maybe` or `no` |
+| `updated_at` | |
+
+| Column of `preferences` | Notes |
+| --- | --- |
+| `night_id`, `player_id` | The response the ranked game belongs to, `ON DELETE CASCADE` |
+| `suggestion_id` | The game, `ON DELETE CASCADE`; with the two above, the primary key |
+| `rank` | 1 to 30, 1 the most wanted |
+| `can_teach` | 0 or 1 |
+
+No unique index holds `rank`: closing up the ranks after a withdrawn game moves several rows in one
+`UPDATE`, which SQLite would refuse part way. Indexes on `responses (player_id)` and
+`preferences (suggestion_id)` serve deleting a player's responses and withdrawing a game.
+
 ## API
 
 Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`, see
 `security.md`). Bodies are JSON, validated with the core schemas; a body that fails gets 400 with
 `{ "error": "invalid-body", "fields": [...] }` naming the fields at fault.
 
+Request bodies are strict: a field the schema does not name is refused. Answers are not: the app checks
+the fields it knows and ignores any other, at every level, so an installed app that has not updated yet
+keeps working with a newer Worker that has added a field.
+
 | Method and path | Who | Body | Answers |
 | --- | --- | --- | --- |
 | `GET /health` | Anyone | | 200 `{ "ok": true }` |
 | `POST /players` | Anyone with a Turnstile token | `{ "displayName" }`, identity in the headers, the widget's token in `X-Turnstile-Token` | 201 `{ "id", "displayName" }`; 200 with the player as first registered when the same ID and secret register again (with a fresh token); 400 for missing or malformed identity headers or body; 403 `turnstile` when the token is missing or fails; 409 when the ID is registered with another secret, or was deleted |
-| `PATCH /players/:playerId` | The player themself | `{ "displayName" }` to rename, or `{ "delete": true }` | 200 `{ "id", "displayName" }` after a rename; 204 after a delete, which also takes the player out of every group; 400 for a bad body; 401 without a live player's identity; 404 when `:playerId` is not the caller |
+| `PATCH /players/:playerId` | The player themself | `{ "displayName" }` to rename, or `{ "delete": true }` | 200 `{ "id", "displayName" }` after a rename; 204 after a delete, which also takes the player out of every group and deletes their responses; 400 for a bad body; 401 without a live player's identity; 404 when `:playerId` is not the caller |
 | `GET /groups` | Any player | | 200 `[{ "id", "name", "memberCount", "role" }]`, the caller's groups by name |
 | `POST /groups` | Any player with a Turnstile token | `{ "id", "name", "creationCode" }`, token in `X-Turnstile-Token` | 201 `{ "group", "joinCode" }` (the group as `GET /groups/:groupId` gives it); 200 with a fresh join code when the same player retries the same group; 403 `creation-code` for a code never issued or already used; 403 `turnstile`; 409 `id-taken` |
 | `POST /groups/invite` | Anyone holding the code | `{ "groupId", "code" }` | 200 `{ "id", "name", "memberNames" }`; 404 for a wrong, old or unknown code; 429 past 10 code checks a minute from one IP |
@@ -229,8 +288,8 @@ Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`
 | `GET /groups/:groupId` | Members | | 200 `{ "id", "name", "role", "codeIssuedAt", "members": [{ "id", "displayName", "role" }] }` |
 | `PATCH /groups/:groupId` | Admins | One of `{ "name" }`, `{ "rotateCode": true }`, `{ "removeMember": playerId }`, `{ "makeAdmin": playerId }` | 200 with the group, or `{ "group", "joinCode" }` after a rotation; 403 for a member who is not an admin; 404 when the target is not a member; 409 `last-admin` when the last admin removes themself while others remain |
 | `POST /groups/:groupId/leave` | Members | | 204; 409 `last-admin` as above |
-| `GET /nights` | Any player | | 200 `[{ "id", "groupId", "groupName", "startsAt", "location", "status" }]` across the caller's groups: upcoming, soonest first (no query, or `?from=now`), or past, latest first (`?to=now`); 400 `invalid-query` for any other query |
-| `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }` | 201 with the night: a list entry plus `canEdit`, `canDelete`, `canSuggest` and `"suggestions": [{ "id", "name", "preferredPlayers", "minPlayers", "maxPlayers", "canEdit" }]`, oldest first, with a `null` min or max for an automatic one; 200 when the same player retries the same night; 400 `starts-in-past`; 409 `id-taken` |
+| `GET /nights` | Any player | | 200 `[{ "id", "groupId", "groupName", "startsAt", "location", "status", "myAttendance" }]` (`null` before the caller replies) across the caller's groups: upcoming, soonest first (no query, or `?from=now`), or past, latest first (`?to=now`); 400 `invalid-query` for any other query |
+| `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }` | 201 with the night: a list entry plus `canEdit`, `canDelete`, `canSuggest`, `"attendees": [{ "displayName", "attendance" }]` (Yes first, then Maybe), `declined` (how many said No) and `"suggestions": [{ "id", "name", "preferredPlayers", "minPlayers", "maxPlayers", "canEdit", "rankedBy", "teachers" }]`, oldest first, with a `null` min or max for an automatic one; 200 when the same player retries the same night; 400 `starts-in-past`; 409 `id-taken` |
 | `GET /groups/:groupId/locations?q=` | Members | | 200 with up to 10 locations as strings; 400 `invalid-query` |
 | `GET /groups/:groupId/games?q=` | Members | | 200 with up to 10 game names as strings; 400 `invalid-query` |
 | `GET /nights/:nightId` | Members of its group | | 200 with the night |
@@ -238,6 +297,9 @@ Every endpoint has a row in the authorisation matrix (`worker/src/authMatrix.ts`
 | `DELETE /nights/:nightId` | Group admins | | 204; 403 for another member, the organiser included |
 | `POST /nights/:nightId/suggestions` | Members of its group | `{ "id", "name", "preferredPlayers" }`, and optionally `"minPlayers"` and `"maxPlayers"` (missing or `null` for automatic) | 201 with the night; 200 when the same player retries the same suggestion; 409 `duplicate`, `cap-reached` (30 on the night), `night-closed` or `id-taken` |
 | `PATCH /suggestions/:suggestionId` | The suggester; group admins to withdraw only | The same fields without the ID, all replaced, or `{ "withdraw": true }` | 200 with the night, also when it is already withdrawn; 403 for any other member, and for an admin editing someone else's game; 404 for editing a withdrawn game; 409 `duplicate` or `night-closed` |
+| `GET /nights/:nightId/my-response` | Members of its group | | 200 `{ "attendance", "ranking": [{ "gameId", "rank", "canTeach" }] }`, the caller's own, first choice first; `attendance` is `null` before they reply |
+| `PUT /nights/:nightId/my-response` | Members of its group | The same, with an attendance | 200 with the night; 409 `game-gone` when a ranked game is not a live one of the night, or `night-closed`; nothing is saved on any refusal |
+| `GET /nights/:nightId/responses` | The night's organiser | | 200 `[{ "playerId", "displayName", "attendance", "ranking" }]` for everyone who said Yes or Maybe; 403 for any other member, admins included |
 
 Every `/groups/:groupId`, `/nights/:nightId` and `/suggestions/:suggestionId` path answers 404 to a
 non-member, a removed member and an unknown group, night or suggestion alike.
