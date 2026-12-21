@@ -57,6 +57,12 @@ export const planningSchema = z.object({
   notReplied: z.array(displayNameSchema),
   /** The plan as last saved, and the version members see; null until one is saved since the last lock. */
   plan: z.object({ tables: planTablesSchema, published: planTablesSchema.nullable() }).nullable(),
+  /**
+   * Whether the published plan replaced a different one that members had seen since the night was last
+   * locked: the shared text then starts "Updated plan". About what members have seen, so nothing of a
+   * draft. Absent from an older Worker.
+   */
+  updatedPlan: z.boolean().optional(),
 })
 export type Planning = z.infer<typeof planningSchema>
 

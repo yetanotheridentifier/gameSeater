@@ -74,7 +74,11 @@ const answers: [string, z.ZodType, unknown][] = [
     },
   ],
   ['the published plan', publishedPlanSchema, [publishedTable]],
-  ['the plan being made', planningSchema, { notReplied: ['Hana J'], plan: { tables: planTables, published: planTables } }],
+  [
+    'the plan being made',
+    planningSchema,
+    { notReplied: ['Hana J'], plan: { tables: planTables, published: planTables }, updatedPlan: true },
+  ],
   ['a player’s own response', myResponseSchema, { attendance: 'yes', ranking }],
   ['a night’s responses', nightResponsesSchema, [{ playerId: ID, displayName: 'Jim B', attendance: 'yes', ranking }]],
 ]

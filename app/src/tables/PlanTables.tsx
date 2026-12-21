@@ -24,8 +24,9 @@ import { Check, Lock, Rotate, Warning } from '../icons.tsx'
 import type { NightsApi } from '../nights/Nights.tsx'
 import type { StoredPlayer } from '../player.ts'
 import ScreenHeader, { headerButton } from '../ScreenHeader.tsx'
-import { blockedButton, primaryButton, sheetAction, toast } from '../ui.ts'
+import { blockedButton, primaryButton, sheetAction, textButton, toast } from '../ui.ts'
 import MovePlayer from './MovePlayer.tsx'
+import SharePlan from './SharePlan.tsx'
 import { countsText, moveOptions, ordinal, rankOf, scoreLine, tableWarning } from './planText.ts'
 import { solveInWorker, type SolveReply } from './solveClient.ts'
 import TableCard, { MaybeChip, seatItem, SeatName, seatRow, Teaching } from './TableCard.tsx'
@@ -33,7 +34,7 @@ import TableCard, { MaybeChip, seatItem, SeatName, seatRow, Teaching } from './T
 type Props = {
   player: StoredPlayer
   nightId: string
-  api: Pick<NightsApi, 'getNight' | 'getResponses' | 'getPlanning' | 'lockNight' | 'savePlan'>
+  api: Pick<NightsApi, 'getNight' | 'getResponses' | 'getPlanning' | 'getPlan' | 'lockNight' | 'savePlan'>
   /** The optimiser, in its Web Worker; a stand-in in tests. */
   solve?: (input: OptimiserInput) => Promise<SolveReply>
   /** Back to the night, with it as this screen last saw it. */
@@ -90,6 +91,7 @@ export default function PlanTables({ player, nightId, api, solve = solveInWorker
   const [unsaved, setUnsaved] = useState<SavePlanBody | null>(null)
   const [asking, setAsking] = useState<'unlock' | 'again' | 'leave' | null>(null)
   const [moving, setMoving] = useState<string | null>(null)
+  const [sharing, setSharing] = useState(false)
   const [announcement, setAnnouncement] = useState('')
   const queue = useRef<{ running: boolean; next: SavePlanBody | null }>({ running: false, next: null })
   /** The player to put the focus back on once their sheet has gone. */
@@ -199,6 +201,8 @@ export default function PlanTables({ player, nightId, api, solve = solveInWorker
       </div>
     )
   }
+
+  if (sharing) return <SharePlan player={player} night={view.night} api={api} onBack={() => setSharing(false)} />
 
   const { night, responses, notReplied, tables, published } = view
   const input = planInput(responses, night.suggestions)
@@ -488,7 +492,13 @@ export default function PlanTables({ player, nightId, api, solve = solveInWorker
             </section>
           )}
         </div>
-        {!shownToMembers && (
+        {shownToMembers ? (
+          <Footer>
+            <button type="button" className={primaryButton} onClick={() => setSharing(true)}>
+              Share as text
+            </button>
+          </Footer>
+        ) : (
           <Footer text={published ? 'Members still see the last plan you published.' : undefined}>
             <button
               type="button"
@@ -498,6 +508,11 @@ export default function PlanTables({ player, nightId, api, solve = solveInWorker
             >
               {published ? 'Publish changes' : 'Publish to the group'}
             </button>
+            {published && (
+              <button type="button" className={`${textButton} mt-1 w-full`} onClick={() => setSharing(true)}>
+                Share the plan members see
+              </button>
+            )}
           </Footer>
         )}
       </div>

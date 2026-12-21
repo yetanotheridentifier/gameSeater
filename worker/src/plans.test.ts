@@ -191,10 +191,14 @@ describe('saving a plan', () => {
   })
 
   it('keeps it as a draft that whoever manages the night gets back', async () => {
-    expect(await planning()).toEqual({ notReplied: ['Group Admin', 'Hana J'], plan: null })
+    expect(await planning()).toEqual({ notReplied: ['Group Admin', 'Hana J'], plan: null, updatedPlan: false })
     const response = await save(sam, fullPlan())
     expect(response.status).toBe(201)
-    const expected = { notReplied: ['Group Admin', 'Hana J'], plan: { tables: fullPlan(), published: null } }
+    const expected = {
+      notReplied: ['Group Admin', 'Hana J'],
+      plan: { tables: fullPlan(), published: null },
+      updatedPlan: false,
+    }
     expect(await response.json()).toEqual(expected)
     expect(await planning(group.admin)).toEqual(expected)
   })
@@ -368,6 +372,67 @@ describe('publishing a plan', () => {
     await saved(sam, changed, true)
     expect(await published(dan)).toMatchObject([{ gameName: 'Heat', yours: true }])
     expect((await planning()).plan).toEqual({ tables: changed, published: changed })
+  })
+
+  describe('says whether members have been shown a different plan before (FR-TP-6, "Updated plan")', () => {
+    const updated = async () => (await planning()).updatedPlan
+    const changed = () => [table(heat, sam, dan, priya, alex)]
+
+    it('is no for a draft, and for the first plan published', async () => {
+      expect(await updated()).toBe(false)
+      await saved(sam, fullPlan())
+      expect(await updated()).toBe(false)
+      await saved(sam, fullPlan(), true)
+      expect(await updated()).toBe(false)
+    })
+
+    it('is yes once a changed plan is published over the earlier one, and stays yes while drafts follow', async () => {
+      await saved(sam, fullPlan(), true)
+      await saved(sam, changed())
+      expect(await updated(), 'a draft is not published').toBe(false)
+      await saved(sam, changed(), true)
+      expect(await updated()).toBe(true)
+      await saved(sam, fullPlan())
+      expect(await updated()).toBe(true)
+    })
+
+    it('is no when the plan published again is the same as the one before', async () => {
+      await saved(sam, fullPlan(), true)
+      await saved(sam, [...fullPlan()].reverse(), true)
+      expect(await updated()).toBe(false)
+    })
+
+    it('starts again from no when the night is unlocked and planned afresh', async () => {
+      await saved(sam, fullPlan(), true)
+      await saved(sam, changed(), true)
+      await setLocked(false)
+      expect(await updated()).toBe(false)
+      await setLocked(true)
+      await saved(sam, fullPlan(), true)
+      expect(await updated(), 'the first publish of a new plan').toBe(false)
+      await saved(sam, changed(), true)
+      expect(await updated()).toBe(true)
+    })
+
+    it('still knows after many drafts have been saved since the earlier plan was published', async () => {
+      await saved(sam, fullPlan(), true)
+      const database = await db()
+      for (let i = 0; i < PLAN_LIMITS.versionsPerNight + 5; i++) {
+        await database
+          .prepare("INSERT INTO plans (id, night_id, created_by, plan_json, score_json, published, created_at) VALUES (?, ?, ?, ?, '{}', 0, ?)")
+          .bind(crypto.randomUUID(), nightId, sam.id, JSON.stringify([table(brass, sam)]), new Date().toISOString())
+          .run()
+      }
+      await saved(sam, changed(), true)
+      expect(await updated()).toBe(true)
+    })
+
+    it('is for whoever manages the night only, and the members’ plan answer is the same array as before', async () => {
+      await saved(sam, fullPlan(), true)
+      await saved(sam, changed(), true)
+      expect((await get(dan, '/plans')).status).toBe(403)
+      expect(Array.isArray(await published(dan))).toBe(true)
+    })
   })
 })
 

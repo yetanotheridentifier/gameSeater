@@ -96,6 +96,70 @@ test('the organiser locks, plans, moves a player by keyboard and publishes; a me
   await expect(page.locator('main')).not.toContainText(/1st|2nd|choice|ranked|Not seated/)
 })
 
+const SHARED = (origin: string) =>
+  [
+    'Thursday Games · Thu 8 Jan, 19:00',
+    'The Dice Box',
+    '',
+    'Table 1: Brass',
+    'Jim B (teaching), Sam K, Priya R',
+    '',
+    'Table 2: Cascadia',
+    'Chris T (teaching), Dan W, Ellie M (if coming)',
+    '',
+    `Full plan: ${origin}/n/${NIGHT_ID}`,
+  ].join('\n')
+
+test('the organiser shares the published plan as text, and copies exactly that; a member has no share button', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const worker = await openPlanning(page)
+  await lockAndPlan(page)
+  await expect(page.getByRole('button', { name: /^Share/ }), 'nothing to share before publishing').toHaveCount(0)
+  await page.getByRole('button', { name: 'Publish to the group' }).click()
+  await expect(page.getByText('Members can see this plan')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Share as text' }).click()
+  await expect(page.getByRole('heading', { name: 'Share plan' })).toBeVisible()
+  const expected = SHARED(new URL(page.url()).origin)
+  await expect(page.getByTestId('plan-text')).toHaveText(expected)
+  await page.getByRole('button', { name: 'Copy' }).click()
+  await expect(page.getByText('Copied. Paste it into your group chat.')).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
+
+  // Back to the tables, and a member sees the plan but nothing to share.
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByText('Members can see this plan')).toBeVisible()
+  worker.stopManaging()
+  await page.goto(`/n/${NIGHT_ID}`)
+  await page.getByRole('button', { name: 'See all tables' }).click()
+  await expect(table(page, 'Table 1: Brass')).toBeVisible()
+  await expect(page.getByRole('button', { name: /share/i })).toHaveCount(0)
+})
+
+test('Share hands the text alone to the share sheet, from the tap, and closing the sheet is no error', async ({ page }) => {
+  await page.addInitScript(() => {
+    const shared: unknown[] = []
+    Object.assign(window, { __shared: shared })
+    navigator.share = async data => {
+      shared.push(data)
+      throw new DOMException('closed', 'AbortError')
+    }
+  })
+  await openPlanning(page)
+  await lockAndPlan(page)
+  await page.getByRole('button', { name: 'Publish to the group' }).click()
+  await page.getByRole('button', { name: 'Share as text' }).click()
+  await page.getByRole('button', { name: 'Share', exact: true }).click()
+  expect(await page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared)).toEqual([
+    { text: SHARED(new URL(page.url()).origin) },
+  ])
+  await expect(page.getByRole('status')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Share plan' })).toBeVisible()
+})
+
 test('unlocking asks first, then takes the plan back', async ({ page }) => {
   await openPlanning(page)
   await lockAndPlan(page)

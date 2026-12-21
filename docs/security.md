@@ -235,6 +235,13 @@ not a ranking, though in a small group a member may guess. The Worker trusts not
 sits where: it works out the score and warnings itself, and refuses players who are not coming and games not
 on the night.
 
+**The shared text tells no more than members see.** The text an organiser shares is built from the
+members' published plan (`planExportText`), so it carries no rank, pick, score or warning but "No teacher",
+and names nobody without a seat. Its link is the night's `/n/<nightId>`, no secret: only members can open
+it. `updatedPlan` says only whether published versions differed, nothing of a draft, and is sent to those
+who manage the night alone. `packages/core/src/planExport.test.ts` pins the text; the organiser's copy is
+whatever they then paste, which is theirs to share.
+
 ## Nights and retention
 
 A night's share link carries only its ID, which grants nothing: membership is checked on every request.
@@ -336,7 +343,7 @@ everyone.
 | Invite code checks | 10 a minute per client IP (`JOIN_LIMIT`) across `POST /groups/invite` and `POST /groups/join`, before the code is looked up. Over it: 429 as above | `worker/src/groups.test.ts` (the 11th check refused) |
 | Writes per player | 20 a minute per authenticated player, counted in `requirePlayer` after the secret is checked, so a stranger who knows a player's ID cannot use up that player's limit. Over it: 429 as above | `worker/src/limits.test.ts` |
 | Suggestions per night | 30 (`API_LIMITS.suggestionsPerNight`), counted inside the insert statement of `POST /nights/:nightId/suggestions`, so requests racing for the last place cannot pass it; over it: 409 `cap-reached`, through `capReached` in `worker/src/limits.ts`. Withdrawn games do not count | `worker/src/suggestions.test.ts` (the 31st refused, and eight at once for the 30th place), `worker/src/limits.test.ts` (the helper) |
-| Plans per night | A plan names at most 30 tables and 60 players, each once, and fits the 16 KB body with room to spare. A night keeps its last 20 versions and the published one (`PLAN_LIMITS` in `packages/core/src/plans.ts`), so saving in a loop does not grow the database | `packages/core/src/plans.test.ts`, `worker/src/plans.test.ts` |
+| Plans per night | A plan names at most 30 tables and 60 players, each once, and fits the 16 KB body with room to spare. A night keeps its last 20 versions and the two latest published ones (`PLAN_LIMITS` in `packages/core/src/plans.ts`), so saving in a loop does not grow the database | `packages/core/src/plans.test.ts`, `worker/src/plans.test.ts` |
 | Text fields | 200 characters (`API_LIMITS.textFieldMax`) unless a field has a tighter cap of its own (display names: 24). Free-text fields take their cap from it in their `packages/core` schema | `packages/core/src/limits.test.ts`, and each schema's tests |
 | D1's daily limit | When D1 refuses a query because the free plan's rows read or written for the day are used up, the Worker answers 503 `daily-limit` with `Retry-After` until midnight UTC, and the app shows "gameSeater is resting" with the reset time in the viewer's zone | `worker/src/errors.test.ts` (D1's documented messages), `app/src/App.test.tsx`, `e2e/onboarding.spec.ts` |
 
