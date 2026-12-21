@@ -8,7 +8,7 @@ Fair tables for game night. gameSeater should feel like an app installed on the 
 2. **One primary action per screen.** It sits in the action bar above the tab bar, or as a text button in a sheet's header (Save, Done). Everything else is a list row or a standard icon.
 3. **No explanations.** Labels are one or two words. Helper text appears only where getting it wrong matters (the location field hint, the Maybe notice). Empty states are one line.
 4. **Never colour alone.** Every status pairs a colour with an icon and a word. The palette works for red–green and blue–yellow colour blindness, and states that must be told apart also differ in lightness and fill.
-5. **Edge to edge.** The app paints under the notch, status bar and home indicator, and keeps content inside the safe areas.
+5. **Edge to edge.** The app runs to the bottom edge, under the home indicator, and keeps content inside the safe areas. An installed iPhone app starts below the status bar.
 
 ## Colour
 
@@ -42,7 +42,7 @@ The phone's own system font: San Francisco on iOS, Roboto on Android. Nothing to
 Every screen is the same three-row grid, filling the screen exactly:
 
 ```
-┌ safe-area-inset-top (status bar, notch) ┐  painted with surface
+┌ safe-area-inset-top (status bar, notch) ┐  painted with surface (iOS draws the status bar on an installed iPhone app)
 │ header        header-height             │
 ├─────────────────────────────────────────┤
 │ content       1fr, min-height 0         │  only .list scrolls
@@ -54,11 +54,11 @@ Every screen is the same three-row grid, filling the screen exactly:
 
 Implementation notes for build tickets:
 
-- `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`, manifest `display: standalone`, `background_color` and `theme_color` = `bg`; on iOS `apple-mobile-web-app-status-bar-style: black-translucent` so content draws under the status bar.
+- `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`, manifest `display: standalone`, `background_color` and `theme_color` = `bg`. Do not set `apple-mobile-web-app-status-bar-style`: `black-translucent` leaves an installed iPhone app short of the bottom edge by the status bar's height (WebKit bug 313800).
 - `html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }` and the shell at `height: 100dvh`.
 - Pad header and tab bar with `env(safe-area-inset-top)` and `env(safe-area-inset-bottom)`; pad the shell sides with the left and right insets for landscape.
 - Lists: `overflow-y: auto; overscroll-behavior: contain;`.
-- iOS PWAs always show the status bar (clock, battery); it sits over the header colour, so the app still looks full-screen. Android standalone shows a status bar tinted with `theme_color`. Don't use `fullscreen`, which hides the clock and feels like a game.
+- iOS PWAs always show the status bar (clock, battery) above the app, so an installed iPhone app starts below it. Android standalone shows a status bar tinted with `theme_color`. Don't use `fullscreen`, which hides the clock and feels like a game.
 - Forms in sheets hold at most three fields above the keyboard; keep the focused field visible with `visualViewport`. This is the main risk to the no-scroll rule and needs testing on a small phone (375 × 667).
 
 Spacing is a 4px grid: 16px screen margins, 12px row padding, 24px between list groups. Lists use the inset grouped style: rounded `radius-md` groups on `bg`.
