@@ -68,7 +68,7 @@ async function db() {
 
 /** The games in order of choice; one ending `*` can be taught. */
 const ranking = (...games: string[]) =>
-  games.map((game, i) => ({ gameId: game.replace('*', ''), rank: i + 1, canTeach: game.endsWith('*') }))
+  games.map((game, i) => ({ gameId: game.replace(/\*$/, ''), rank: i + 1, canTeach: game.endsWith('*') }))
 const put = (player: Player, body: unknown, night = nightId) =>
   send(worker.fetch, 'PUT', `/nights/${night}/my-response`, player, body)
 const respond = async (player: Player, attendance: Reply, ...games: string[]) => {

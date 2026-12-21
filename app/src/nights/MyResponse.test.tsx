@@ -56,7 +56,7 @@ const night = (overrides: Partial<Night> = {}): Night => ({
 const response = (attendance: Reply | null, ...names: (Name | `${Name}*`)[]): MyResponse => ({
   attendance,
   ranking: names.map((name, i) => ({
-    gameId: idOf(name.replace('*', '') as Name),
+    gameId: idOf(name.replace(/\*$/, '') as Name),
     rank: i + 1,
     canTeach: name.endsWith('*'),
   })),
