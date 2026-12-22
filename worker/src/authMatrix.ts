@@ -139,10 +139,29 @@ export const matrix: readonly MatrixRow[] = [
     // Any member organises a night (FR-GN-1).
     method: 'POST',
     path: '/groups/:groupId/nights',
+    variant: 'set a date',
     access: 'members',
     expect: { ...everyone(201), anonymous: 401, nonMember: 404, removedMember: 404 },
     request: () => ({
       body: { id: crypto.randomUUID(), startsAt: tomorrow(), timeZone: 'Europe/London', location: 'The Dice Box' },
+    }),
+  },
+  {
+    // Any member organises one finding a date too (FR-DP-1).
+    method: 'POST',
+    path: '/groups/:groupId/nights',
+    variant: 'find a date',
+    access: 'members',
+    expect: { ...everyone(201), anonymous: 401, nonMember: 404, removedMember: 404 },
+    request: () => ({
+      body: {
+        id: crypto.randomUUID(),
+        timeZone: 'Europe/London',
+        dateOptions: [
+          { id: crypto.randomUUID(), startsAt: tomorrow() },
+          { id: crypto.randomUUID(), startsAt: inDays(2) },
+        ],
+      },
     }),
   },
   {
@@ -183,6 +202,45 @@ export const matrix: readonly MatrixRow[] = [
     expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
     before: lockWithReplies,
     request: () => ({ body: { locked: false } }),
+  },
+  {
+    // Cancelling a night still finding a date is as for any night (FR-DP-7).
+    method: 'PATCH',
+    path: '/nights/:nightId',
+    variant: 'cancel while finding a date',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
+    before: findADate,
+    request: () => ({ body: { cancel: true } }),
+  },
+  {
+    // The night's organiser and group admins change its options (FR-DP-5).
+    method: 'PUT',
+    path: '/nights/:nightId/date-options',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
+    before: findADate,
+    request: ({ params }) => ({
+      body: { options: [{ id: params.optionId, startsAt: params.optionStartsAt }, { id: crypto.randomUUID(), startsAt: inDays(5) }] },
+    }),
+  },
+  {
+    // Every member answers for themself (FR-DP-2).
+    method: 'PUT',
+    path: '/nights/:nightId/my-date-answers',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
+    before: findADate,
+    request: ({ params }) => ({ body: { answers: [{ optionId: params.optionId, answer: 'yes' }], best: params.optionId } }),
+  },
+  {
+    // The night's organiser and group admins pick the date (FR-DP-6).
+    method: 'POST',
+    path: '/nights/:nightId/pick-date',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
+    before: findADate,
+    request: ({ params }) => ({ body: { optionId: params.optionId } }),
   },
   {
     // Deleting is for group admins only: an organiser can cancel their night but not delete it.
@@ -282,7 +340,32 @@ export const matrix: readonly MatrixRow[] = [
   },
 ]
 
-const tomorrow = () => new Date(Date.now() + 24 * 3_600_000).toISOString()
+const inDays = (days: number) => new Date(Date.now() + days * 24 * 3_600_000).toISOString()
+const tomorrow = () => inDays(1)
+
+/**
+ * Turns the night in the path into one finding a date, keeping its location, with two options:
+ * `optionId`, starting at `optionStartsAt`, and another.
+ */
+async function findADate({ harness }: CallerContext, { params }: CallerIdentity): Promise<void> {
+  const { DB } = await harness.getWorker<Env>().getEnv()
+  params.optionId = crypto.randomUUID()
+  params.optionStartsAt = inDays(3)
+  const at = new Date().toISOString()
+  await DB.batch([
+    DB.prepare("UPDATE nights SET status = 'finding_date', starts_at_utc = NULL WHERE id = ?").bind(params.nightId!),
+    DB.prepare('INSERT INTO date_options (id, night_id, starts_at_utc, created_at) VALUES (?, ?, ?, ?), (?, ?, ?, ?)').bind(
+      params.optionId,
+      params.nightId!,
+      params.optionStartsAt,
+      at,
+      crypto.randomUUID(),
+      params.nightId!,
+      inDays(4),
+      at,
+    ),
+  ])
+}
 
 /** Three new members say Yes to the night in the path, enough for its game, and then it is locked. */
 async function lockWithReplies({ fetch, harness }: CallerContext, { params }: CallerIdentity): Promise<void> {

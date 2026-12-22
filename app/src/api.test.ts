@@ -166,6 +166,7 @@ describe('the night calls', () => {
     startsAt: '2027-01-07T19:00:00.000Z',
     location: 'The Dice Box',
     status: 'open' as const,
+    dateOptionCount: 0,
     myAttendance: 'maybe' as const,
   }
   const game = { name: 'Heat', preferredPlayers: 5, minPlayers: null, maxPlayers: 6 }
@@ -175,7 +176,9 @@ describe('the night calls', () => {
     attendees: [{ displayName: 'Jim B', attendance: 'maybe' as const }],
     declined: 1,
     suggestions: [{ id: gameId, ...game, canEdit: true, rankedBy: 1, teachers: 0 }],
+    canRespond: true,
     canSuggest: true,
+    dateOptions: [],
     canEdit: true,
     canDelete: false,
     canPlan: false,

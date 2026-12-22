@@ -95,6 +95,8 @@ A Cron Trigger runs each Worker's `scheduled` handler once a day at 03:17 UTC
   on 15 June at 19:00:00.000 UTC: a run at that instant deletes it, a run a millisecond earlier does not.
 - **When the day does not exist**: it is due as the next month begins. One that started on 30 November
   is due on 1 March at 00:00 UTC, so no night goes before its 3 months are up.
+- **A night with no date** (still finding one, or cancelled before a date was picked) is due 3 months
+  after its latest date option, by the same rule.
 - **When it goes**: at the first daily run after it is due, so up to a day later. "Now" is the time the
   run was scheduled for. A missed run needs nothing: the next one deletes everything due.
 

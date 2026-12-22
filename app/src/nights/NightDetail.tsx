@@ -1,7 +1,6 @@
 import {
   nightIdSchema,
   nightLink,
-  nightTime,
   type NightDetail as Night,
   type PublishedTable,
   type Reply,
@@ -24,7 +23,7 @@ import Attendees from './Attendees.tsx'
 import Games from './Games.tsx'
 import MyResponse from './MyResponse.tsx'
 import NightForm from './NightForm.tsx'
-import { comingCounts } from './nightText.ts'
+import { comingCounts, nightWhen } from './nightText.ts'
 import type { NightsApi } from './Nights.tsx'
 
 type Props = {
@@ -77,7 +76,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
     )
   }
 
-  const { date, time } = nightTime(night.startsAt)
+  const { date, time } = nightWhen(night)
   const deleteNight = async () => {
     await api.deleteNight({ id, secret }, night.id)
     onBack()

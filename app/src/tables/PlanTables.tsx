@@ -3,7 +3,6 @@ import {
   assessPlan,
   blocksPublishing,
   movePlayer,
-  nightTime,
   planInput,
   planTablesOf,
   playerRange,
@@ -30,6 +29,7 @@ import SharePlan from './SharePlan.tsx'
 import { countsText, moveOptions, ordinal, rankOf, scoreLine, tableWarning } from './planText.ts'
 import { solveInWorker, type SolveReply } from './solveClient.ts'
 import TableCard, { MaybeChip, seatItem, SeatName, seatRow, Teaching } from './TableCard.tsx'
+import { nightWhen } from '../nights/nightText.ts'
 
 type Props = {
   player: StoredPlayer
@@ -298,7 +298,7 @@ export default function PlanTables({ player, nightId, api, solve = solveInWorker
         <ScreenHeader title="Plan tables" onBack={back} />
         {locked && lockRow}
         <p className="shrink-0 truncate px-4 py-3 text-callout text-ink-muted">
-          {`${night.groupName} · ${nightTime(night.startsAt).date}`}
+          {`${night.groupName} · ${nightWhen(night).date}`}
         </p>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-3">
           <ul className="overflow-hidden rounded-md bg-surface">

@@ -33,6 +33,7 @@ const thursday: NightSummary = {
   startsAt: at(2099, 1, 8, 19),
   location: 'The Dice Box',
   status: 'open',
+  dateOptionCount: 0,
   myAttendance: null,
 }
 const sunday: NightSummary = {
@@ -42,6 +43,7 @@ const sunday: NightSummary = {
   startsAt: at(2099, 1, 11, 14),
   location: "Jim's",
   status: 'cancelled',
+  dateOptionCount: 0,
   myAttendance: 'yes',
 }
 const past: NightSummary = { ...thursday, id: OTHER_NIGHT, startsAt: at(2020, 1, 2, 19) }
@@ -50,7 +52,9 @@ const seen = (overrides: Partial<NightDetail> = {}): NightDetail => ({
   attendees: [],
   declined: 0,
   suggestions: [],
+  canRespond: true,
   canSuggest: true,
+  dateOptions: [],
   canEdit: false,
   canDelete: false,
   canPlan: false,

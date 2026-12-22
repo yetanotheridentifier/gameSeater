@@ -47,7 +47,7 @@ async function answerPlanning(c: Context<NightsEnv>, status: 200 | 201 = 200) {
          JOIN memberships m ON m.group_id = n.group_id AND m.removed_at IS NULL
          JOIN players p ON p.id = m.player_id
          LEFT JOIN responses r ON r.night_id = n.id AND r.player_id = m.player_id
-         WHERE n.id = ? AND r.player_id IS NULL ORDER BY m.joined_at, m.player_id`,
+         WHERE n.id = ? AND r.attendance IS NULL ORDER BY m.joined_at, m.player_id`,
       )
       .bind(c.var.night.id),
     db.prepare(`SELECT p.plan_json FROM ${LIVE_PLANS} ORDER BY p.seq DESC LIMIT 1`).bind(c.var.night.id),

@@ -23,10 +23,11 @@ const rankedGame = {
 /**
  * `PUT /nights/:nightId/my-response`: the whole response, which replaces the one before it. Ranks run
  * from 1 with no gaps or ties (FR-RP-2). A No may carry a ranking: it is kept, in case the player
- * changes back, and counts for nothing until they do.
+ * changes back, and counts for nothing until they do. While the night is finding a date there is no
+ * attendance to give, only the ranking (FR-DP-3); once it has a date, attendance is needed.
  */
 export const saveResponseBodySchema = z.strictObject({
-  attendance: replySchema,
+  attendance: replySchema.optional(),
   ranking: rankingOf(z.strictObject(rankedGame)),
 })
 export type SaveResponseBody = z.infer<typeof saveResponseBodySchema>
