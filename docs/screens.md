@@ -39,6 +39,24 @@ Sixteen MVP screens. IDs (S1, S2, and so on) are used in the map and the design 
 
 Shared states (offline, rate-limited, daily limit reached, empty lists) apply across all screens and are designed once in #18.
 
+### Date polls (after MVP)
+
+Finding a date (FR-DP-1 to 9) adds two screens and changes three. The designs are in `docs/design/screens/` and listed in `docs/design/README.md`.
+
+| ID | Screen | Area | Who sees it | Covers |
+| --- | --- | --- | --- | --- |
+| S18 | Your dates: Yes, Maybe or No per option, and Best for me | Nights | Members, while the night finds a date | FR-DP-2 |
+| S19 | Pick this date (with location if none yet) | Nights (sheet) | Organiser and admins | FR-DP-6 |
+
+| Changed | What changes | Covers |
+| --- | --- | --- |
+| S5 Night list | A night finding a date shows “Find a date” and its number of options in place of the date, sorted by its earliest option; after its last option it shows under Past as “No date picked” | FR-DP-8 |
+| S6 Night detail | While the night finds a date: the options with Yes, Maybe and Best for me counts, Enough marks and the viewer’s own answers, in place of the date and attendance control. The organiser and admins get Pick on each option and Edit night, but no Plan tables. The action bar opens S18; ranking games stays one row away (S9) | FR-DP-3, FR-DP-4, FR-DP-7, FR-DP-9 |
+| S7 Create or edit night | A “Set a date” / “Find a date” switch. Find a date lists the options with Add date and remove on each; location is optional. Edit night shows the same list while the date is open, and Cancel night as usual | FR-DP-1, FR-DP-5, FR-DP-7 |
+| S9 My response | While the date is open there is no attendance control, only the ranking | FR-DP-3 |
+
+S6 is the hub for a night finding a date, as for any night: S18 and S9 open from it, and S19 opens over it. The share link (FR-GN-6) and the deep links below work the same before and after the date is picked.
+
 ## Navigation map
 
 *The navigation map diagram lives in the [source doc](https://claude.ai/artifact/1bNGx7RuUAGGswioRZbcjy); the [clickable prototype](https://claude.ai/artifact/BHv8se69Gmovz7JqpDewmR) shows the same routes.*

@@ -49,6 +49,22 @@ Both groups share one app, but every night belongs to a group, and only members 
 | FR-GN-6 | A “Share” action copies a deep link to the night. The link works only for group members; others are offered the group’s invite flow, which needs a valid join code. | Yes |
 | FR-GN-7 | Optional notes field (e.g. “bring snacks”, end time). | No |
 
+### Date polls (DP)
+
+A night can be created before anyone knows when it is. The group answers a short list of date options in the app, and the organiser picks one, so the date is agreed with the same link and in the same place as the rest of the night.
+
+| ID | Requirement | MVP |
+| --- | --- | --- |
+| FR-DP-1 | Creating a night offers “Set a date” (FR-GN-1) or “Find a date”. Find a date takes 2 to 8 options, each a date and start time in 24-hour local time (NFR-12), stored in UTC with the creator’s time zone (NFR-8); no two options of a night share a start time, and each is in the future when added. Location is optional until the date is picked. | No |
+| FR-DP-2 | Each member answers each option Yes, Maybe or No, with the same controls and visuals as attendance (FR-RP-1), and may mark one option “Best for me”, which needs a Yes or Maybe on that option. Dates are not ranked. An option a member has not answered counts as unanswered. Answers can change until the date is picked. | No |
+| FR-DP-3 | While the date is open, members suggest, edit, withdraw and rank games and say what they can teach, as on a normal night (FR-GS-1 to 4, FR-RP-2 to 4). Attendance (FR-RP-1) waits for the date. | No |
+| FR-DP-4 | Every member sees, per option, how many answered Yes and Maybe and how many marked it Best for me, as counts without names. An option is marked “Enough” when its Yes count is at least the smallest min players among the night’s suggested games; with no games suggested, no option is marked. | No |
+| FR-DP-5 | The organiser or a group admin can add and remove options until the date is picked, keeping 2 to 8. An option’s date and time cannot be changed, only removed and added again. Removing an option drops its answers, including any Best for me mark on it. | No |
+| FR-DP-6 | The organiser or a group admin picks one option that is still in the future, giving a location if the night has none. The night becomes a normal open night at that date and time: each member’s answer for that option becomes their attendance answer, which they can change (FR-RP-5), and members who did not answer it start unanswered. The options and every answer are then deleted. A pick cannot be undone; the date is edited afterwards like any night’s (FR-GN-4). | No |
+| FR-DP-7 | A night still finding a date cannot be locked or planned (FR-TP-1). The organiser or a group admin can cancel it, and it then behaves like any cancelled night (FR-GN-4). | No |
+| FR-DP-8 | The night list shows a night finding a date under Upcoming, ordered by its earliest option still to come, with “Find a date” and its number of options in place of a date. Once every option has passed without a pick, it moves to Past, marked “No date picked”. | No |
+| FR-DP-9 | Sharing works as for any night (FR-GN-6): the same link, with the group name as its title. The plan’s text export (FR-TP-6) needs a published plan, so it does not apply until a date is picked. | No |
+
 ### Game suggestions (GS)
 
 | ID | Requirement | MVP |
@@ -149,20 +165,24 @@ The UI never displays a night’s UUID. The share link (FR-GN-6) does carry it i
 
 ## Data model and API
 
-Eight tables in D1. Every row below `players` hangs off a group, so one membership check guards all of it. IDs are random UUIDv4 created on the client, so writes are idempotent and retry-safe.
+Ten tables in D1. Every row below `players` hangs off a group, so one membership check guards all of it. IDs are random UUIDv4 created on the client, so writes are idempotent and retry-safe.
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
 | `players` | id, display\_name, secret\_hash, recovery\_hash, created\_at, deleted\_at | Soft delete keeps plans readable (“Former player”) |
 | `groups` | id, name, join\_code\_hash, created\_by, created\_at | Join code stored hashed; rotating it replaces the hash |
 | `memberships` | group\_id, player\_id, role (admin, member), joined\_at, removed\_at | Primary key (group\_id, player\_id) |
-| `nights` | id, group\_id, organiser\_id, starts\_at\_utc, tz, location, notes, status (open, locked, cancelled), created\_at, updated\_at | Index on (group\_id, starts\_at\_utc) |
+| `nights` | id, group\_id, organiser\_id, starts\_at\_utc, tz, location, notes, status (finding\_date, open, locked, cancelled), created\_at, updated\_at | Index on (group\_id, starts\_at\_utc). While the status is finding\_date, starts\_at\_utc is empty and location may be; every other status needs both |
+| `date_options` | id, night\_id, starts\_at\_utc, created\_at | 2 to 8 per night finding a date; unique (night\_id, starts\_at\_utc); all deleted when the date is picked |
+| `date_answers` | option\_id, night\_id, player\_id, answer (yes, maybe, no), best, updated\_at | Primary key (option\_id, player\_id); one row per member per option answered; unique (night\_id, player\_id) where best is set, so at most one Best for me per member per night; deleted with its option |
 | `suggestions` | id, night\_id, name, name\_key, preferred\_players, min\_players, max\_players, bgg\_id, suggested\_by, created\_at | Unique (night\_id, name\_key); name\_key = lower-case, punctuation stripped |
 | `responses` | night\_id, player\_id, attendance (yes, maybe, no), updated\_at | Primary key (night\_id, player\_id) |
 | `preferences` | night\_id, player\_id, suggestion\_id, rank, can\_teach | Primary key (night\_id, player\_id, suggestion\_id); replaced whole on each save |
 | `plans` | id, night\_id, created\_by, plan\_json, score\_json, published, created\_at | Latest row = current plan; keeps history |
 
 Location suggestions come from `SELECT DISTINCT location FROM nights` filtered by prefix, ordered by most recent use, capped at 10.
+
+A night finding a date has no start time of its own, so the lists and the purge use its options instead: it sorts by its earliest option still to come, and it is purged 3 months after its latest option, as a night is 3 months after it starts.
 
 ### Endpoints
 
@@ -174,9 +194,12 @@ Location suggestions come from `SELECT DISTINCT location FROM nights` filtered b
 | `POST /groups/join` | Any player | Join with a code sent in the body |
 | `PATCH /groups/:id` | Admin | Rename, rotate code, remove member, change admin |
 | `GET /nights?from=now` | Member | Upcoming nights in the caller’s groups, with counts |
-| `POST /groups/:id/nights` | Member | Create a night |
-| `PATCH /nights/:id` | Organiser or admin | Edit, lock, unlock, cancel |
-| `GET /nights/:id` | Member | Night, suggestions, attendee names, per-game rank and teacher counts |
+| `POST /groups/:id/nights` | Member | Create a night, with a start time or with 2 to 8 date options (Find a date) |
+| `PATCH /nights/:id` | Organiser or admin | Edit, lock, unlock, cancel; lock is refused while finding a date |
+| `GET /nights/:id` | Member | Night, suggestions, attendee names, per-game rank and teacher counts; while finding a date, the options with their Yes, Maybe and Best for me counts and Enough marks, and the caller’s own answers |
+| `PUT /nights/:id/date-options` | Organiser or admin | Replace the options while finding a date: options kept keep their answers, removed ones lose them |
+| `PUT /nights/:id/my-date-answers` | Member (self) | Own answer to every option and the Best for me mark, in one transaction, while finding a date |
+| `POST /nights/:id/pick-date` | Organiser or admin | Pick an option, with a location if the night has none; turns answers into attendance in one transaction |
 | `GET /nights/:id/responses` | Organiser or admin | Full preferences, for the optimiser |
 | `POST /nights/:id/suggestions` | Member | Add a game |
 | `PATCH /suggestions/:id` | Suggester; admin to withdraw only | Edit or withdraw |
@@ -186,7 +209,9 @@ Location suggestions come from `SELECT DISTINCT location FROM nights` filtered b
 | `GET /groups/:id/locations?q=` | Member | Type-ahead |
 | `GET /groups/:id/games?q=` | Member | Type-ahead for game names |
 
-The Worker validates every body with the shared Zod schemas: ranks must be 1..n with no gaps or duplicates, and every suggestion must belong to the night.
+The Worker validates every body with the shared Zod schemas: ranks must be 1..n with no gaps or duplicates, and every suggestion must belong to the night. Likewise every date option must belong to the night, and a night holds at most 8.
+
+Cancelling a night finding a date uses `PATCH /nights/:id` as for any night. `PUT /nights/:id/my-response` takes the ranked list without attendance while the date is open.
 
 ## Table optimiser
 
@@ -258,11 +283,11 @@ The realistic threats are bots and scanners, someone who gets hold of a link, an
 | Invite code leaks or is guessed | Invite link forwarded beyond the group | Code of at least 12 random base32 characters (60 bits), stored hashed; join attempts rate-limited; admin rotates the code and removes members; code in the URL fragment (`#`), which browsers never send to servers or in Referer headers |
 | Secret stolen by injected script | A game name containing a script tag | React escaping only, no raw HTML; strict Content-Security-Policy; no third-party scripts; Zod length and character limits on all text |
 | Lost device | Organiser can no longer manage their night | Recovery codes come after MVP (#45); until then a returning player re-joins as new, and a group admin removes the old entry and can reassign the organiser |
-| Abuse that exhausts the free tier | A script adds thousands of suggestions; D1 stops until midnight UTC | Cloudflare Turnstile (free) on player and group creation; per-player and per-IP rate limits; caps such as 30 suggestions per night, 200-character fields and 16 KB request bodies. The free plan cannot run up a bill, only stop |
+| Abuse that exhausts the free tier | A script adds thousands of suggestions; D1 stops until midnight UTC | Cloudflare Turnstile (free) on player and group creation; per-player and per-IP rate limits; caps such as 30 suggestions and 8 date options per night, 200-character fields and 16 KB request bodies. The free plan cannot run up a bill, only stop |
 | Vandalism by a member | Mass edits or withdrawals | Soft deletes, plan history, and D1 Time Travel restore (7 days on the free plan) |
 | SQL injection | Crafted text in a field | Drizzle or D1 prepared statements only; no SQL built from strings |
 | Supply chain or CI compromise | A bad npm release; a leaked Cloudflare token | Lockfile and `npm ci`; Dependabot; few dependencies; GitHub Actions pinned to commit SHAs; Cloudflare API token scoped to this Worker and database, held as a GitHub environment secret; secret scanning on (the repo may be public) |
-| Personal data | Names and attendance history | Display names only; a delete-me action; nights purged 3 months after they happen, or earlier if the group admin deletes them; a short privacy note |
+| Personal data | Names and attendance history | Display names only; a delete-me action; nights purged 3 months after they happen (a night that never got a date, 3 months after its latest date option), or earlier if the group admin deletes them; a short privacy note |
 
 ### Hosting headers
 
