@@ -66,7 +66,15 @@ export async function fakeWorker(
   let plan: { tables: PlanTable[]; published: PlanTable[] | null } | null = null
 
   const addNight = (id: string, startsAt: string, location: string) =>
-    nights.set(id, { id, startsAt, location, groupId: GROUP_ID, groupName: 'Thursday Games', status: 'open' })
+    nights.set(id, {
+      id,
+      startsAt,
+      location,
+      groupId: GROUP_ID,
+      groupName: 'Thursday Games',
+      status: 'open',
+      dateOptionCount: 0,
+    })
   if (names.length > 0) addNight(NIGHT_ID, '2099-01-08T19:00:00.000Z', 'The Dice Box')
   names.forEach((name, i) => {
     const id = `00000000-0000-4000-8000-${String(301 + i).padStart(12, '0')}`
@@ -112,7 +120,9 @@ export async function fakeWorker(
             ? [{ displayName: player.displayName, attendance }]
             : [],
       declined: attendance === 'no' ? 1 : 0,
+      canRespond: open,
       canSuggest: open,
+      dateOptions: [],
       canEdit: manages && status !== 'cancelled',
       canPlan: manages && status !== 'cancelled',
       tablesPublished: plan?.published != null,
