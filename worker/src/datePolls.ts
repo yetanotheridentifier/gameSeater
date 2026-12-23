@@ -145,6 +145,10 @@ datePolls.post('/nights/:nightId/pick-date', requirePlayer, requireNight, requir
   const pickable = `EXISTS (SELECT 1 FROM nights n JOIN date_options o ON o.night_id = n.id
     WHERE n.id = ?1 AND n.status = 'finding_date' AND o.id = ?2 AND o.starts_at_utc > ?3
       AND (n.location IS NOT NULL OR ?4 IS NOT NULL))`
+  // True once the pick has happened: the night is open at the picked option's start (?1 night, ?2 option).
+  const hasPicked = `EXISTS (
+    SELECT 1 FROM nights n JOIN date_options o ON o.id = ?2
+    WHERE n.id = ?1 AND n.status = 'open' AND n.starts_at_utc = o.starts_at_utc)`
 
   const [check] = await db.batch([
     db.prepare(`SELECT ${pickable} AS ok`).bind(night.id, optionId, at, location),
@@ -163,14 +167,20 @@ datePolls.post('/nights/:nightId/pick-date', requirePlayer, requireNight, requir
          WHERE id = ?1 AND ${pickable}`,
       )
       .bind(night.id, optionId, at, location),
-    // Only once the pick above has happened: the night is open at this option's start.
+    // Only once the pick above has happened (the night is open at this option's start), and before the
+    // options go: only a member who answered Yes or Maybe keeps a ranking and Can teach ticks (FR-DP-6).
     db
       .prepare(
-        `DELETE FROM date_options WHERE night_id = ?1 AND EXISTS (
-           SELECT 1 FROM nights n JOIN date_options o ON o.id = ?2
-           WHERE n.id = ?1 AND n.status = 'open' AND n.starts_at_utc = o.starts_at_utc)`,
+        `DELETE FROM preferences WHERE night_id = ?1
+           AND player_id NOT IN (SELECT player_id FROM responses WHERE night_id = ?1 AND attendance IN ('yes', 'maybe'))
+           AND ${hasPicked}`,
       )
       .bind(night.id, optionId),
+    // A member left unanswered has no response at all, not one holding only a ranking.
+    db
+      .prepare(`DELETE FROM responses WHERE night_id = ?1 AND attendance IS NULL AND ${hasPicked}`)
+      .bind(night.id, optionId),
+    db.prepare(`DELETE FROM date_options WHERE night_id = ?1 AND ${hasPicked}`).bind(night.id, optionId),
   ])
   const ok = (check?.results[0] as { ok: number } | undefined)?.ok === 1
   return ok ? answerNight(c, night.id) : nightChanged(c)

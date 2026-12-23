@@ -125,7 +125,8 @@ suggested by the members who said Yes to that option. `dateOptionTallies` in
 The organiser or a group admin picks an option still to come (`POST /nights/:nightId/pick-date`), with a
 location if the night has none. In one transaction each member's answer to it becomes their attendance,
 the night becomes open at that start, and every option and answer is deleted. Members who did not answer
-it are unanswered, keeping any ranking they made. A pick cannot be undone. Until then the night cannot be
+it are unanswered, and the rankings and Can teach ticks of everyone who did not answer it Yes or Maybe
+(unanswered or No) are deleted in the same transaction; a Yes or a Maybe keeps theirs. A pick cannot be undone. Until then the night cannot be
 locked, so no tables can be planned.
 
 A night with no date is listed by its options: under Upcoming, by the soonest still to come, while there

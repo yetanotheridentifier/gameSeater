@@ -375,7 +375,7 @@ describe('POST /nights/:nightId/pick-date', () => {
     expect((await read(ann, nightId)).myAttendance).toBe('maybe')
     expect((await read(ben, nightId)).myAttendance).toBe('no')
     const mine = (await (await get(sam, `/nights/${nightId}/my-response`)).json()) as MyResponse
-    expect(mine).toEqual({ attendance: null, ranking: [{ gameId, rank: 1, canTeach: false }] })
+    expect(mine).toEqual({ attendance: null, ranking: [] })
     const planning = (await (await get(sam, `/nights/${nightId}/plans`)).json()) as Planning
     expect(planning.notReplied).toEqual(['Group Admin', 'Sam K'])
 
@@ -388,6 +388,30 @@ describe('POST /nights/:nightId/pick-date', () => {
     const again = await pick(sam, nightId, { optionId: second.id })
     expect(again.status).toBe(409)
     expect(await again.json()).toEqual({ error: 'not-finding-date' })
+  })
+
+  it('clears the rankings and Can teach ticks of members who did not answer Yes or Maybe, and keeps the rest', async () => {
+    const { nightId, options } = await createPoll()
+    const [first, second] = options as [Poll['options'][0], Poll['options'][0]]
+    const gameId = crypto.randomUUID()
+    // Yes and Maybe on the option to be picked; No and unanswered on it, each with a Yes elsewhere to be let rank.
+    await answer(ann, nightId, [[first.id, 'yes']])
+    await answer(ben, nightId, [[first.id, 'maybe']])
+    await answer(group.admin, nightId, [[first.id, 'no'], [second.id, 'yes']])
+    await answer(sam, nightId, [[second.id, 'yes']])
+    expect((await suggest(sam, nightId, 'Heat', { id: gameId })).status).toBe(201)
+    const ranking = { ranking: [{ gameId, rank: 1, canTeach: true }] }
+    for (const player of [ann, ben, group.admin, sam]) expect((await respond(player, nightId, ranking)).status).toBe(200)
+
+    expect((await pick(sam, nightId, { optionId: first.id, location: 'Home' })).status).toBe(200)
+
+    const mine = async (player: Player) => ((await (await get(player, `/nights/${nightId}/my-response`)).json()) as MyResponse)
+    expect(await mine(ann)).toEqual({ attendance: 'yes', ranking: ranking.ranking })
+    expect(await mine(ben)).toEqual({ attendance: 'maybe', ranking: ranking.ranking })
+    expect(await mine(group.admin)).toEqual({ attendance: 'no', ranking: [] })
+    expect(await mine(sam)).toEqual({ attendance: null, ranking: [] })
+    const rows = await (await db()).prepare('SELECT player_id FROM preferences WHERE night_id = ?').bind(nightId).all<{ player_id: string }>()
+    expect(rows.results.map(row => row.player_id).sort()).toEqual([ann.id, ben.id].sort())
   })
 
   it('keeps the night’s location when none is given, and needs one when it has none', async () => {
