@@ -10,7 +10,7 @@ import {
   MAX_BRUTE_FORCE_MAYBES,
   MAX_BRUTE_FORCE_PLAYERS,
 } from './bruteForce.ts'
-import { scoreSeating, sortedGames, sortedMaybePlayers, sortedYesPlayers } from './score.ts'
+import { scoreSeating, sortedGames, sortedMaybePlayers, sortedYesPlayers, tablesOf } from './score.ts'
 import { softenedContract, SOFTENED_ORACLE_SHAPE } from './softenedContract.ts'
 import { expectSameResult, ORACLE_SHAPE, solverContract } from './solverContract.ts'
 import { STAGE2_ORACLE_SHAPE, stage2Contract } from './stage2Contract.ts'
@@ -115,6 +115,46 @@ describe('brute force oracle', () => {
       { numRuns: 300 },
     )
     expect(checked).toBeGreaterThan(50)
+  })
+
+  it('gives the first best seating of a plain enumeration of every seating, with no shortcuts', () => {
+    // Every seating of up to 6 Yes players, in tie-break order, without the oracle's shortcuts: the
+    // first feasible one with the lowest total. Inputs with no feasible seating are the softened
+    // oracle's, tested above.
+    const firstBest = (input: OptimiserInput) => {
+      const games = sortedGames(input)
+      const players = sortedYesPlayers(input)
+      let best: { total: number; seating: Map<string, string> } | undefined
+      const indices = players.map(() => 0)
+      for (let n = 0; n < games.length ** players.length; n++) {
+        let rest = n
+        for (let i = players.length - 1; i >= 0; i--) {
+          indices[i] = rest % games.length
+          rest = Math.floor(rest / games.length)
+        }
+        const seating = new Map(players.map((p, i) => [p.id, games[indices[i] ?? 0]?.id ?? '']))
+        if (!isFeasibleSeating(input, seating)) continue
+        const total = scoreSeating(input, seating).total
+        if (!best || total < best.total - 1e-9) best = { total, seating }
+      }
+      return best
+    }
+    const inputs = fc.oneof(
+      inputArb({ maxYesPlayers: 6, maxDecoyGames: 2, maxMaybePlayers: 0 }),
+      anyInputArb({ maxYesPlayers: 6, maxGames: 4, maxMaybePlayers: 0 }),
+    )
+    fc.assert(
+      fc.property(inputs, (input) => {
+        const expected = firstBest(input)
+        fc.pre(expected !== undefined)
+        if (!expected) return
+        const oracle = bruteForceStage1(input)
+        if (oracle.status !== 'optimal') throw new Error('every generated input has a game')
+        expect(oracle.plan.tables).toEqual(tablesOf(input, expected.seating))
+        expect(oracle.plan.score).toEqual(scoreSeating(input, expected.seating))
+      }),
+      { numRuns: 100 },
+    )
   })
 
   it('generates inputs both with and without a plan under the hard rules', () => {

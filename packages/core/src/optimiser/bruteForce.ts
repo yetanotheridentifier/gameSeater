@@ -4,8 +4,10 @@
  * It enumerates every seating of the Yes players, one game each, keeps those that meet the hard
  * constraints, and returns the one with the lowest objective. It is written to be obviously right
  * rather than fast, so it refuses more than 8 Yes players. The only shortcuts skip branches that
- * cannot matter: one that overfills a table, and one whose seat costs so far already reach the best
- * total found (every term of the objective is non-negative).
+ * cannot matter: one that overfills a table; one whose seat costs so far, plus each remaining
+ * player's cheapest seat, already reach the best total found (every term of the objective is
+ * non-negative); and one that can no longer meet the hard rules, because a table is short of its
+ * minimum by more players than are left, or has no teacher and nobody left can teach its game.
  *
  * Tie-break: players are taken in id order and games in tie-break order (creation time, then id), and
  * seatings are enumerated depth first, so they come out in lexicographic order of "game index per
@@ -67,14 +69,41 @@ function bruteForceHard(input: OptimiserInput): Stage1Result | undefined {
   const seatCost = players.map((p) =>
     games.map((game) => p.ranking.find((r) => r.gameId === game.id)?.rank ?? weights.unranked),
   )
+  // restCost[i]: the least the players from i on can add in seat costs, each at their cheapest game.
+  const restCost = players.map(() => 0)
+  for (let i = players.length - 1; i >= 0; i--) {
+    restCost[i] = Math.min(...(seatCost[i] ?? [])) + (restCost[i + 1] ?? 0)
+  }
+  // canTeachFrom[i][g]: whether a player from i on ranked game g and can teach it.
+  const teaches = players.map((p) => games.map((game) => p.ranking.some((r) => r.gameId === game.id && r.canTeach)))
+  const canTeachFrom = players.map(() => games.map(() => false))
+  for (let i = players.length - 1; i >= 0; i--) {
+    canTeachFrom[i] = games.map((_, g) => (teaches[i]?.[g] ?? false) || (canTeachFrom[i + 1]?.[g] ?? false))
+  }
   const counts = games.map(() => 0)
+  const teachers = games.map(() => 0)
   const seating = new Map<string, string>()
   let best: { seating: Map<string, string>; score: Score } | undefined
 
+  /** Whether the players from i on can no longer make the seating so far meet the hard rules. */
+  const cannotBeFeasible = (i: number): boolean => {
+    let short = 0
+    for (let g = 0; g < games.length; g++) {
+      const count = counts[g] ?? 0
+      if (count === 0) continue
+      short += Math.max(0, (games[g]?.minPlayers ?? 0) - count)
+      if ((teachers[g] ?? 0) === 0 && !(canTeachFrom[i]?.[g] ?? false)) return true
+    }
+    // Each player still to seat fills at most one missing seat.
+    return short > players.length - i
+  }
+
   const visit = (i: number, partialCost: number) => {
-    // Every term of the objective is non-negative, so the seat costs so far are a lower bound on
-    // the total: a branch that cannot be strictly better than the best so far is skipped.
-    if (best && partialCost >= best.score.total - EPSILON) return
+    // Every term of the objective is non-negative, so the seat costs so far plus the cheapest seats
+    // of everyone left are a lower bound on the total: a branch that cannot be strictly better than
+    // the best so far is skipped, as is one with no seating that meets the hard rules.
+    if (best && partialCost + (restCost[i] ?? 0) >= best.score.total - EPSILON) return
+    if (cannotBeFeasible(i)) return
     const player = players[i]
     if (!player) {
       if (!isFeasibleSeating(input, seating)) return
@@ -85,10 +114,13 @@ function bruteForceHard(input: OptimiserInput): Stage1Result | undefined {
     games.forEach((game, g) => {
       // A table already at its maximum can take nobody else.
       if ((counts[g] ?? 0) >= game.maxPlayers) return
+      const teacher = teaches[i]?.[g] ? 1 : 0
       counts[g] = (counts[g] ?? 0) + 1
+      teachers[g] = (teachers[g] ?? 0) + teacher
       seating.set(player.id, game.id)
       visit(i + 1, partialCost + (seatCost[i]?.[g] ?? 0))
       seating.delete(player.id)
+      teachers[g] = (teachers[g] ?? 0) - teacher
       counts[g] = (counts[g] ?? 0) - 1
     })
   }
