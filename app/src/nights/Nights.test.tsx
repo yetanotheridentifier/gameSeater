@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api.ts'
 import Nights, { type NightsApi } from './Nights.tsx'
-import { planCalls } from '../tables/fixtures.ts'
+import { dateCalls, planCalls } from '../tables/fixtures.ts'
 
 afterEach(() => {
   cleanup()
@@ -85,6 +85,7 @@ function fakeApi() {
     getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => ({ attendance: null, ranking: [] })),
     saveMyResponse: vi.fn<NightsApi['saveMyResponse']>(async () => seen()),
     ...planCalls(),
+    ...dateCalls(),
   }
 }
 

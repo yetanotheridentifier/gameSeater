@@ -1,4 +1,12 @@
-import { nightTime, playerRange, type NightDetail, type NightSummary, type NightTime, type Suggestion } from '@gameseater/core'
+import {
+  nightTime,
+  playerRange,
+  type DateOptionView,
+  type NightDetail,
+  type NightSummary,
+  type NightTime,
+  type Suggestion,
+} from '@gameseater/core'
 
 /**
  * When a night is, as `nightTime` writes it. A night still finding a date has no start (FR-DP-8), so it
@@ -18,4 +26,32 @@ export function playersText(game: Suggestion): string {
 export function comingCounts({ attendees }: NightDetail): { yes: number; maybe: number } {
   const yes = attendees.filter(({ attendance }) => attendance === 'yes').length
   return { yes, maybe: attendees.length - yes }
+}
+
+/** One date option as a line: "Thu 8 Jan · 19:00". */
+export function optionText(startsAt: string): string {
+  const { date, time } = nightTime(startsAt)
+  return `${date} · ${time}`
+}
+
+/** The same, as a label that reads aloud: "Thu 8 Jan, 19:00". */
+export function optionLabel(startsAt: string): string {
+  const { date, time } = nightTime(startsAt)
+  return `${date}, ${time}`
+}
+
+/** What the group has said of a date (FR-DP-4): "5 yes · 2 maybe · 3 best". */
+export function tallyText({ yes, maybe, best }: Pick<DateOptionView, 'yes' | 'maybe' | 'best'>): string {
+  return `${yes} yes · ${maybe} maybe · ${best} best`
+}
+
+/** Whether the night is still finding its date (FR-DP-1 to 9). */
+export const findingDate = ({ status }: Pick<NightSummary, 'status'>): boolean => status === 'finding_date'
+
+/**
+ * Whether the player may rank games on this night while it finds a date: they have said Yes or Maybe to at
+ * least one date (FR-DP-3). Always true once it has a date, where attendance decides instead.
+ */
+export function mayRank(night: Pick<NightDetail, 'status' | 'dateOptions'>): boolean {
+  return !findingDate(night) || night.dateOptions.some(({ myAnswer }) => myAnswer === 'yes' || myAnswer === 'maybe')
 }

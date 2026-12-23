@@ -24,10 +24,19 @@ const REPLIES: Record<Reply, { label: string; icon: (size: number) => ReactNode;
   },
 }
 
-/** Yes, Maybe or No (FR-RP-1). None is chosen before the player replies. */
-export function AttendanceControl({ value, onSelect }: { value: Reply | null; onSelect: (reply: Reply) => void }) {
+/** Yes, Maybe or No (FR-RP-1, FR-DP-2). None is chosen before the player replies. */
+export function AttendanceControl({
+  value,
+  onSelect,
+  label = 'Your attendance',
+}: {
+  value: Reply | null
+  onSelect: (reply: Reply) => void
+  /** What the choice is about: attendance, or a date's answer (FR-DP-2). */
+  label?: string
+}) {
   return (
-    <div role="group" aria-label="Your attendance" className="grid shrink-0 grid-cols-3 gap-2">
+    <div role="group" aria-label={label} className="grid shrink-0 grid-cols-3 gap-2">
       {(['yes', 'maybe', 'no'] as const).map(reply => {
         const { label, icon, chosen } = REPLIES[reply]
         return (

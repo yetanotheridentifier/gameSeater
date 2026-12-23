@@ -133,6 +133,15 @@ A night with no date is listed by its options: under Upcoming, by the soonest st
 is one, and under Past, by the latest, once every option has started (`everyOptionPassed`). It is purged
 3 months after its latest option. A night cancelled before a pick keeps its options, for both.
 
+In the app, a night with a `null` start is a night finding a date. `NightForm.tsx` makes and edits the list
+of options (a new night chooses Set a date or Find a date; an edit keeps the IDs of the options that stay).
+Saving Edit night is two calls, the options and then the location, and the options stay saved if the
+location then fails. `DatePoll.tsx` holds the options on the night with their counts, Enough marks and the
+player's own answers (`DateOptionList`), Your dates (`YourDates`, which saves every answer at once) and Pick
+this date (`PickDate`). The night list shows the number of options for want of a day, and the list does not
+send the earliest option, so it does not show it. The Worker's list sends no reply for a poll, so a poll
+row has no Reply chip.
+
 ## Game suggestions
 
 A member who has said Yes to a night that is open and not past suggests a game for it (`canSuggest`): a Maybe,

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api.ts'
 import NightDetail from './NightDetail.tsx'
 import type { NightsApi } from './Nights.tsx'
-import { planCalls } from '../tables/fixtures.ts'
+import { dateCalls, planCalls } from '../tables/fixtures.ts'
 
 /** My response (S9), and the parts of a night (S6) it feeds: the quick reply and who's coming. */
 
@@ -84,6 +84,7 @@ function fakeApi(shown: Night, mine: MyResponse) {
     getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => mine),
     saveMyResponse: vi.fn<NightsApi['saveMyResponse']>(unused),
     ...planCalls(),
+    ...dateCalls(),
   }
 }
 

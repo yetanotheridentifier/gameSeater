@@ -1,6 +1,8 @@
 import {
   nightIdSchema,
   nightLink,
+  type CreateNightBody,
+  type DateOptionView,
   type NightDetail as Night,
   type PublishedTable,
   type Reply,
@@ -23,7 +25,8 @@ import Attendees from './Attendees.tsx'
 import Games from './Games.tsx'
 import MyResponse from './MyResponse.tsx'
 import NightForm from './NightForm.tsx'
-import { comingCounts, nightWhen } from './nightText.ts'
+import { DateOptionList, PickDate, YourDates } from './DatePoll.tsx'
+import { comingCounts, findingDate, mayRank, nightWhen } from './nightText.ts'
 import type { NightsApi } from './Nights.tsx'
 
 type Props = {
@@ -48,7 +51,9 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
   const [editing, setEditing] = useState(false)
   const [copied, setCopied] = useState(false)
   /** The screen open over the night: who's coming, its tables, or My response, perhaps to rank one game. */
-  const [over, setOver] = useState<'attendees' | 'plan' | 'tables' | { rank?: string } | null>(null)
+  const [over, setOver] = useState<'attendees' | 'plan' | 'tables' | 'dates' | { rank?: string } | null>(null)
+  /** The date the organiser is picking (S19). */
+  const [picking, setPicking] = useState<DateOptionView | null>(null)
   /** A reply on its way to the server. */
   const [replying, setReplying] = useState<Reply | null>(null)
   const [replyFailed, setReplyFailed] = useState(false)
@@ -85,6 +90,19 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
     return <CancelledNight night={night} date={date} time={time} onBack={onBack} onDeleteNight={deleteNight} />
   }
   if (over === 'attendees') return <Attendees night={night} onBack={() => setOver(null)} />
+  if (over === 'dates') {
+    return (
+      <YourDates
+        night={night}
+        player={player}
+        api={api}
+        onClose={now => {
+          if (now) setNight(now)
+          setOver(null)
+        }}
+      />
+    )
+  }
   if (over === 'tables') return <Tables player={player} night={night} api={api} onBack={() => setOver(null)} />
   if (over === 'plan') {
     return (
@@ -116,6 +134,27 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
     )
   }
 
+  /**
+   * Saves Edit night: a dated night's date and place, or a night finding a date's list of dates and its
+   * place (FR-DP-5), which are two calls. The dates go first and are kept if the place then fails.
+   */
+  async function saveEdit(edit: CreateNightBody): Promise<Night> {
+    const credentials = { id, secret }
+    if (!('dateOptions' in edit)) {
+      return api.editNight(credentials, night!.id, { startsAt: edit.startsAt, location: edit.location })
+    }
+    let now = night!
+    const ids = edit.dateOptions.map(option => option.id).join()
+    if (ids !== now.dateOptions.map(option => option.id).join()) {
+      now = await api.replaceDateOptions(credentials, now.id, edit.dateOptions)
+      setNight(now)
+    }
+    if (edit.location !== undefined && edit.location !== now.location) {
+      now = await api.editNight(credentials, now.id, { location: edit.location })
+    }
+    return now
+  }
+
   /** Saves a reply at one tap, with the ranking as it was: a response is always saved whole. */
   async function reply(attendance: Reply, current: Night) {
     if (replying || attendance === current.myAttendance) return
@@ -138,6 +177,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
 
   const coming = comingCounts(night)
   const locked = night.status === 'locked'
+  const finding = findingDate(night)
   const replies = night.attendees.length + night.declined
   const { yourTable } = night
   /** Coming, or perhaps, but at no table members can see. Only this player's own reply and seat say so. */
@@ -171,13 +211,15 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
           </p>
         )}
         <div>
-          <h2 className="text-title">{`${date} · ${time}`}</h2>
-          <p className="flex items-center gap-1 text-callout text-ink-muted">
-            <span className="flex-none">
-              <Pin size={16} />
-            </span>
-            <span className="min-w-0 wrap-anywhere">{night.location}</span>
-          </p>
+          <h2 className="text-title">{finding ? 'Find a date' : `${date} · ${time}`}</h2>
+          {night.location && (
+            <p className="flex items-center gap-1 text-callout text-ink-muted">
+              <span className="flex-none">
+                <Pin size={16} />
+              </span>
+              <span className="min-w-0 wrap-anywhere">{night.location}</span>
+            </p>
+          )}
         </div>
         {yourTable && (
           <button
@@ -199,7 +241,10 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
             Copied. Paste it into your group chat.
           </div>
         )}
-        {night.canRespond && (
+        {finding && (
+          <DateOptionList night={night} {...(night.canEdit ? { onPick: setPicking } : {})} />
+        )}
+        {night.canRespond && !finding && (
           <AttendanceControl value={replying ?? night.myAttendance} onSelect={attendance => reply(attendance, night)} />
         )}
         {replyFailed && (
@@ -207,6 +252,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
             Couldn&apos;t save. Try again.
           </div>
         )}
+        {!finding && (
         <button
           type="button"
           className="flex min-h-touch-min w-full shrink-0 items-center gap-3 rounded-md bg-surface px-4 text-left text-callout focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
@@ -221,7 +267,8 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
           </span>
           <ChevronRight className="flex-none text-control-border" />
         </button>
-        {(night.canEdit || night.canPlan) && (
+        )}
+        {(night.canEdit || night.canPlan || (finding && night.canRespond && mayRank(night))) && (
           <div className="shrink-0 divide-y divide-separator overflow-hidden rounded-md bg-surface">
             {night.canPlan && (
               <button type="button" className={`${listRow} text-accent`} onClick={() => setOver('plan')}>
@@ -244,6 +291,12 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
                 <ChevronRight className="text-control-border" />
               </button>
             )}
+            {finding && night.canRespond && mayRank(night) && (
+              <button type="button" className={`${listRow} text-accent`} onClick={() => setOver({})}>
+                <span className="min-w-0 flex-1 text-body">Rank games</span>
+                <ChevronRight className="text-control-border" />
+              </button>
+            )}
           </div>
         )}
         <Games night={night} player={player} api={api} onChanged={setNight} onRankGame={rank => setOver({ rank })} />
@@ -253,11 +306,24 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
           <button
             type="button"
             className={primaryButton}
-            onClick={() => setOver(night.tablesPublished ? 'tables' : {})}
+            onClick={() => setOver(finding ? 'dates' : night.tablesPublished ? 'tables' : {})}
           >
-            {night.tablesPublished ? 'See all tables' : 'My response'}
+            {finding ? 'Your dates' : night.tablesPublished ? 'See all tables' : 'My response'}
           </button>
         </div>
+      )}
+      {picking && (
+        <PickDate
+          night={night}
+          option={picking}
+          player={player}
+          api={api}
+          onClose={() => setPicking(null)}
+          onPicked={now => {
+            setNight(now)
+            setPicking(null)
+          }}
+        />
       )}
       {editing && (
         <EditNight
@@ -266,7 +332,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
           api={api}
           onClose={() => setEditing(false)}
           onSave={async edit => {
-            setNight(await api.editNight({ id, secret }, night.id, edit))
+            setNight(await saveEdit(edit))
             setEditing(false)
           }}
           onCancelNight={async () => {
@@ -300,7 +366,7 @@ function EditNight({
   player: StoredPlayer
   api: Pick<NightsApi, 'listLocations'>
   onClose: () => void
-  onSave: (edit: { startsAt: string; location: string }) => Promise<void>
+  onSave: (edit: CreateNightBody) => Promise<void>
   onCancelNight: () => Promise<void>
   onDeleteNight: () => Promise<void>
 }) {
@@ -323,7 +389,7 @@ function EditNight({
         player={player}
         api={api}
         onCancel={onClose}
-        onSubmit={(_groupId, { startsAt, location }) => onSave({ startsAt, location })}
+        onSubmit={(_groupId, edit) => onSave(edit)}
       >
         <button type="button" className={footerAction} onClick={() => ask('cancel')}>
           <Ban />
@@ -387,7 +453,9 @@ function CancelledNight({
           <Ban size={48} />
         </span>
         <h2 className="text-title font-bold">This night is cancelled</h2>
-        <p className="text-callout text-ink-muted">{`${date} · ${time} · ${night.location}`}</p>
+        <p className="text-callout text-ink-muted">
+          {[night.startsAt === null ? date : `${date} · ${time}`, night.location].filter(Boolean).join(' · ')}
+        </p>
       </div>
       {night.canDelete && (
         <div className="px-4 pb-[calc(env(safe-area-inset-bottom)+--spacing(4))]">

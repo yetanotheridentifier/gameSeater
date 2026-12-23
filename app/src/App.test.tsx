@@ -4,7 +4,7 @@ import type { GroupDetail, GroupSummary, MyResponse, NightDetail, NightSummary }
 import { ApiError } from './api.ts'
 import App from './App.tsx'
 import { loadPlayer, savePlayer } from './player.ts'
-import { planCalls } from './tables/fixtures.ts'
+import { dateCalls, planCalls } from './tables/fixtures.ts'
 
 afterEach(() => {
   cleanup()
@@ -47,6 +47,7 @@ function fakeApi() {
     getMyResponse: vi.fn(async (): Promise<MyResponse> => ({ attendance: null, ranking: [] })),
     saveMyResponse: vi.fn(async () => night),
     ...planCalls(),
+    ...dateCalls(),
   }
 }
 

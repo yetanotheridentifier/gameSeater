@@ -273,3 +273,13 @@ export const Mark = () => (
     <circle cx="64" cy="36" r="5" className="fill-accent" />
   </svg>
 )
+
+/** Best for me: a star, filled once it is the player's pick. */
+export const Star = ({ size = 18, filled = false }: { size?: number; filled?: boolean }) => (
+  <Icon size={size}>
+    <path
+      fill={filled ? 'currentColor' : 'none'}
+      d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
+    />
+  </Icon>
+)

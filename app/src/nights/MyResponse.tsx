@@ -14,7 +14,7 @@ import { primaryButton, sheetAction, toast } from '../ui.ts'
 import { AttendanceControl, ReplyChip } from './Attendance.tsx'
 import type { NightsApi } from './Nights.tsx'
 import Ranking, { type RankedGame } from './Ranking.tsx'
-import { nightWhen } from './nightText.ts'
+import { findingDate, mayRank, nightWhen } from './nightText.ts'
 
 type Props = {
   player: StoredPlayer
@@ -40,8 +40,9 @@ const draftOf = ({ attendance, ranking }: Response, night: Night): Draft => ({
   ranking: ranking.filter(onNight(night)).map(({ gameId, canTeach }) => ({ gameId, canTeach })),
 })
 
-const bodyOf = (attendance: Reply, ranking: RankedGame[]): SaveResponseBody => ({
-  attendance,
+/** While the night finds a date there is no attendance to send, only the ranking (FR-DP-3). */
+const bodyOf = (attendance: Reply | null, ranking: RankedGame[]): SaveResponseBody => ({
+  ...(attendance ? { attendance } : {}),
   ranking: ranking.map(({ gameId, canTeach }, i) => ({ gameId, rank: i + 1, canTeach })),
 })
 
@@ -97,6 +98,9 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
   }
 
   const { attendance, ranking } = draft
+  const finding = findingDate(night)
+  /** The player may rank: while finding a date, a Yes or Maybe to a date; otherwise a Yes or Maybe to the night. */
+  const ranks = finding ? mayRank(night) : attendance === 'yes' || attendance === 'maybe'
 
   /** The night moved on, and nothing was saved: shows it as it now stands, and what that means here. */
   async function catchUp(before: Night, code: string | undefined) {
@@ -121,12 +125,12 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
   }
 
   async function save(shown: Night) {
-    if (!attendance || saving) return
+    if ((!finding && !attendance) || saving) return
     setLeaving(false)
     setSaving(true)
     setProblem(null)
     try {
-      return onClose(await api.saveMyResponse({ id, secret }, nightId, bodyOf(attendance, ranking)))
+      return onClose(await api.saveMyResponse({ id, secret }, nightId, bodyOf(finding ? null : attendance, ranking)))
     } catch (error) {
       try {
         if (!(error instanceof ApiError) || error.status !== 409) throw error
@@ -176,8 +180,10 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
       {/* Still while it saves: a change made then would be lost when the save lands. */}
       <div inert={saving} className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 flex-col gap-3 px-4 pt-4 pb-3">
-          <AttendanceControl value={attendance} onSelect={reply => setDraft({ ...draft, attendance: reply })} />
-          {attendance === 'maybe' && (
+          {!finding && (
+            <AttendanceControl value={attendance} onSelect={reply => setDraft({ ...draft, attendance: reply })} />
+          )}
+          {!finding && attendance === 'maybe' && (
             <p role="status" className="flex items-start gap-2 rounded-md bg-maybe-tint p-3 text-callout">
               <span className="flex-none pt-0.5 text-maybe">
                 <Help size={16} />
@@ -186,12 +192,17 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
             </p>
           )}
         </div>
-        {attendance === null ? (
+        {finding && !ranks ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-ink-muted">
+            <Help size={40} />
+            <p className="text-body">Answer Yes or Maybe to a date to rank games.</p>
+          </div>
+        ) : !finding && attendance === null ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-ink-muted">
             <Help size={40} />
             <p className="text-body">Choose Yes or Maybe to rank games.</p>
           </div>
-        ) : attendance === 'no' ? (
+        ) : !finding && attendance === 'no' ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-ink-muted">
             <Cross size={40} />
             <p className="text-body">You&apos;re not coming. You can change this until responses are locked.</p>
@@ -210,8 +221,13 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
       </div>
       {notice}
       <div className="border-t border-separator bg-surface px-4 pt-2 pb-[calc(env(safe-area-inset-bottom)+--spacing(2))]">
-        {!attendance && <p className="pb-2 text-center text-footnote text-ink-muted">{CHOOSE}</p>}
-        <button type="button" className={primaryButton} disabled={!attendance || saving} onClick={() => save(night)}>
+        {!finding && !attendance && <p className="pb-2 text-center text-footnote text-ink-muted">{CHOOSE}</p>}
+        <button
+          type="button"
+          className={primaryButton}
+          disabled={(finding ? !ranks : !attendance) || saving}
+          onClick={() => save(night)}
+        >
           Save
         </button>
       </div>

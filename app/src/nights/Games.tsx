@@ -20,8 +20,6 @@ type Props = {
   onRankGame: (gameId: string) => void
 }
 
-const ASK_YES = 'Answer Yes to suggest a game.'
-
 /** The night's games (S6), and the sheets that suggest, edit and withdraw one (S8). */
 export default function Games({ night, player, api, onChanged, onRankGame }: Props) {
   const { id, secret } = player
@@ -32,6 +30,7 @@ export default function Games({ night, player, api, onChanged, onRankGame }: Pro
   const canRemove = night.canDelete && night.canRespond
   // Only a Yes suggests (FR-GS-1): a Maybe, a No or no answer is told what to answer.
   const askYes = night.canRespond && !night.canSuggest
+  const ASK_YES = night.status === 'finding_date' ? 'Answer Yes to a date to suggest a game.' : 'Answer Yes to suggest a game.'
 
   /** Saves a change and shows the night it leaves. A refusal means the night moved on, so shows that. */
   async function change(save: () => Promise<Night>) {

@@ -7,6 +7,7 @@ import { primaryButton, toast } from '../ui.ts'
 import { ReplyChip } from './Attendance.tsx'
 import NightDetail from './NightDetail.tsx'
 import NightForm from './NightForm.tsx'
+import { plural } from '../tables/planText.ts'
 import { nightWhen } from './nightText.ts'
 
 export type NightsApi = Pick<
@@ -16,6 +17,9 @@ export type NightsApi = Pick<
   | 'getNight'
   | 'createNight'
   | 'editNight'
+  | 'replaceDateOptions'
+  | 'saveDateAnswers'
+  | 'pickDate'
   | 'cancelNight'
   | 'deleteNight'
   | 'listLocations'
@@ -153,24 +157,35 @@ function Segment({ label, selected, onSelect }: { label: string; selected: boole
   )
 }
 
-/** A night, with the player's own reply, or Reply where they can still give one. */
+/**
+ * A night, with the player's own reply, or Reply where they can still give one. A night finding a date has
+ * no day to show, so its number of dates stands in for it, and it reads "No date picked" once it is past.
+ */
 function NightRow({ night, upcoming, onOpen }: { night: NightSummary; upcoming: boolean; onOpen: () => void }) {
   const { weekday, day, month, time } = nightWhen(night)
+  const finding = night.startsAt === null
   return (
     <button
       type="button"
       onClick={onOpen}
       className="flex min-h-18 w-full items-center gap-3 px-4 py-3 text-left text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
     >
-      <span className="flex w-12 flex-none flex-col items-center">
-        <span className="text-caption font-semibold text-ink-muted uppercase">{weekday}</span>
-        <span className="text-title font-bold">{day}</span>
-        <span className="text-caption font-normal text-ink-muted">{month}</span>
-      </span>
+      {finding ? (
+        <span className="flex w-12 flex-none flex-col items-center gap-1 text-ink-muted">
+          <Calendar size={22} />
+          <span className="text-caption font-semibold whitespace-nowrap">{plural(night.dateOptionCount, 'date')}</span>
+        </span>
+      ) : (
+        <span className="flex w-12 flex-none flex-col items-center">
+          <span className="text-caption font-semibold text-ink-muted uppercase">{weekday}</span>
+          <span className="text-title font-bold">{day}</span>
+          <span className="text-caption font-normal text-ink-muted">{month}</span>
+        </span>
+      )}
       <span className="min-w-0 flex-1">
         <span className="block truncate text-headline">{night.groupName}</span>
         <span className="block truncate text-footnote text-ink-muted">
-          {time} · {night.location}
+          {finding ? (upcoming ? 'Find a date' : 'No date picked') : `${time} · ${night.location}`}
         </span>
       </span>
       {night.status === 'cancelled' ? (
