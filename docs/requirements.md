@@ -97,18 +97,28 @@ A night can be created before anyone knows when it is. The group answers a short
 | FR-TP-4 | The organiser or a group admin can move a player between tables by hand; the plan re-scores live and re-checks the rules. A plan cannot be published while any table is outside its min or max player count. Other warnings (no teacher, unseated Maybe, unranked seat) allow publishing; a table with no teacher is shown as such to members and in the export. Changes after publishing stay a draft until one of them taps Publish changes. | Yes |
 | FR-TP-5 | A table must reach its minimum count with Yes players alone, so a Maybe not turning up never leaves a game short. A teacher must also be a Yes player. | Yes |
 | FR-TP-6 | Export the plan as plain text with one tap (copy to clipboard and the native share sheet). Maybe players are marked “(if coming)”. | Yes |
-| FR-TP-7 | Publish the plan in the app: members see every table with their own highlighted, and night detail shows “Your table”. Individual ranks stay hidden. | Yes |
+| FR-TP-7 | Publish the plan in the app: members see every table with their own highlighted, and night detail shows “Your table”. Once tables are published, a Yes or Maybe player with no seat reads “You don’t have a seat yet” on the night in place of “Your table”, and the shared text names players with no seat on a “Not seated” line (Yes players first, then Maybes). Individual ranks stay hidden. | Yes |
 
 Example export:
 
 ```
-Game night: Thu 8 Jan, 19:00, The Dice Box
+Updated plan
+Thursday Games · Thu 7 Jan, 19:00
+The Dice Box
 
-Table 1: Brass: Birmingham (4)
-  Jim B (teaching), Sam K, Alex P, Priya R
-Table 2: Cascadia (3)
-  Chris T (teaching), Dan W, Ellie M
+Table 1: Brass: Birmingham
+Jim B (teaching), Sam K
+
+Table 2: Cascadia
+No teacher: someone will need to learn the rules first
+Priya R, Dan W, Ellie M (if coming)
+
+Not seated: Fran O (if coming)
+
+Full plan: https://gameseater.pages.dev/n/00000000-0000-4000-8000-000000000201
 ```
+
+“Updated plan” is the first line only when a changed plan is published over an earlier one. The “Not seated” line is left out when everyone has a seat.
 
 ## Non-functional requirements
 
