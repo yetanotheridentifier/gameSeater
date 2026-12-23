@@ -279,12 +279,16 @@ rankings in.
 
 `bruteForceStage1` enumerates every seating of up to 8 Yes players (it refuses more) in tie-break
 order, keeps those that meet the hard constraints and returns the first with the lowest total. It skips
-only branches that cannot matter: one that overfills a table, and one whose seat costs so far already
-reach the best total found. Its own tests check that no feasible seating scores better and that none
-as good comes earlier in tie-break order. When no seating meets the hard rules, it enumerates every
-seating again and compares the seats outside a range, the tables without a teacher and the total in
-that order directly, not through the penalties, so comparing HiGHS with it checks the penalties are
-large enough. Its tests check that no seating breaks the rules less, and none as good comes earlier.
+only branches that cannot matter: one that overfills a table; one whose seat costs so far, plus each
+remaining player's cheapest seat, already reach the best total found; and one that can no longer meet
+the hard rules, because a table is short of its minimum by more players than are left, or has no
+teacher and nobody left can teach its game. Its own tests check that no feasible seating scores better,
+that none as good comes earlier in tie-break order, and that on up to 6 Yes players it gives the same
+plan as a plain enumeration of every seating with no shortcuts. When no seating meets the hard rules,
+it enumerates every seating again and compares the seats outside a range, the tables without a
+teacher and the total in that order directly, not through the penalties, so comparing HiGHS with it
+checks the penalties are large enough. Its tests check that no seating breaks the rules less, and
+none as good comes earlier.
 
 `bruteForceStage2` enumerates every seating of up to 6 Maybes (it refuses more) over a stage 1 plan:
 each Maybe, in id order, at each running game they ranked that still has room, in tie-break order,
