@@ -72,10 +72,14 @@ export default function SharePlan({ player, night, api, onBack }: Props) {
     }
   }, [api, id, secret, night])
 
+  // A night with a plan to share is locked, so it has its date and place.
+  const { startsAt, location } = night
   const text =
     loaded &&
+    startsAt !== null &&
+    location !== null &&
     planExportText(
-      { ...night, link: nightLink(window.location.origin, night.id) },
+      { groupName: night.groupName, startsAt, location, link: nightLink(window.location.origin, night.id) },
       loaded.tables,
       loaded.notSeated,
       loaded.updated,

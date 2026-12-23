@@ -66,6 +66,7 @@ players.patch('/players/:playerId', requirePlayer, async c => {
         .bind(at, player.id),
       db.prepare('UPDATE memberships SET removed_at = ? WHERE player_id = ? AND removed_at IS NULL').bind(at, player.id),
       db.prepare('DELETE FROM responses WHERE player_id = ?').bind(player.id),
+      db.prepare('DELETE FROM date_answers WHERE player_id = ?').bind(player.id),
     ])
     if (deleted?.meta.changes !== 1) return c.json({ error: 'unauthorised' }, 401)
     return c.body(null, 204)

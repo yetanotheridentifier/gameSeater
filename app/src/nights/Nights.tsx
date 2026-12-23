@@ -1,4 +1,4 @@
-import { nightTime, type GroupSummary, type NightList, type NightSummary } from '@gameseater/core'
+import { type GroupSummary, type NightList, type NightSummary } from '@gameseater/core'
 import { useEffect, useState } from 'react'
 import type { Api } from '../api.ts'
 import { Ban, Calendar } from '../icons.tsx'
@@ -7,6 +7,7 @@ import { primaryButton, toast } from '../ui.ts'
 import { ReplyChip } from './Attendance.tsx'
 import NightDetail from './NightDetail.tsx'
 import NightForm from './NightForm.tsx'
+import { nightWhen } from './nightText.ts'
 
 export type NightsApi = Pick<
   Api,
@@ -154,7 +155,7 @@ function Segment({ label, selected, onSelect }: { label: string; selected: boole
 
 /** A night, with the player's own reply, or Reply where they can still give one. */
 function NightRow({ night, upcoming, onOpen }: { night: NightSummary; upcoming: boolean; onOpen: () => void }) {
-  const { weekday, day, month, time } = nightTime(night.startsAt)
+  const { weekday, day, month, time } = nightWhen(night)
   return (
     <button
       type="button"

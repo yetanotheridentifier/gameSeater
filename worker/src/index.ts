@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { apiCors } from './cors.ts'
+import { datePolls } from './datePolls.ts'
 import { handleError } from './errors.ts'
 import { bodyCap, limitWritesByIp } from './limits.ts'
 import { groups } from './groups.ts'
@@ -22,6 +23,7 @@ app.get('/health', c => c.json({ ok: true }))
 app.route('/', players)
 app.route('/', groups)
 app.route('/', nights)
+app.route('/', datePolls)
 app.route('/', suggestions)
 app.route('/', responses)
 app.route('/', plans)

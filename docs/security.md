@@ -180,12 +180,17 @@ current join code and an unused creation code of its own:
 | `PATCH /groups/:groupId` (rotate the code) | members | 401 | 404 | 403 | 403 | 200 | 404 |
 | `POST /groups/:groupId/leave` | members | 401 | 404 | 204 | 204 | 204 | 404 |
 | `GET /nights` | player | 401 | 200 | 200 | 200 | 200 | 200 |
-| `POST /groups/:groupId/nights` | members | 401 | 404 | 201 | 201 | 201 | 404 |
+| `POST /groups/:groupId/nights` (set a date) | members | 401 | 404 | 201 | 201 | 201 | 404 |
+| `POST /groups/:groupId/nights` (find a date) | members | 401 | 404 | 201 | 201 | 201 | 404 |
 | `GET /groups/:groupId/locations` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `GET /nights/:nightId` | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `PATCH /nights/:nightId` (edit) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `PATCH /nights/:nightId` (lock) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `PATCH /nights/:nightId` (unlock) | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `PATCH /nights/:nightId` (cancel while finding a date) | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `PUT /nights/:nightId/date-options` | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `PUT /nights/:nightId/my-date-answers` | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `POST /nights/:nightId/pick-date` | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `DELETE /nights/:nightId` | members | 401 | 404 | 403 | 403 | 204 | 404 |
 | `POST /nights/:nightId/suggestions` | members | 401 | 404 | 201 | 201 | 201 | 404 |
 | `GET /groups/:groupId/games` | members | 401 | 404 | 200 | 200 | 200 | 404 |
@@ -225,6 +230,12 @@ Yes or Maybe, a count of those who said No, and counts for each game. `worker/sr
 that answer as each kind of member, admins included, and finds no rank, no player ID and no name of anyone who declined. The
 counts can still give a ranking away in a very small group: if one player has replied, "Ranked by 1" is
 theirs, though never in what order.
+
+**Date answers are counted, not named** (FR-DP-4). While a night is finding a date, every member sees per
+option how many said Yes and Maybe and how many marked it Best for me, and their own answers only.
+`my-date-answers` takes no player ID either. `worker/src/datePolls.test.ts` reads the night as another
+member and finds no name of anyone who answered. As with rankings, a count of 1 in a small group can
+give an answer away.
 
 **Members see a published plan, never how it was made** (FR-TP-7, `architecture.md`, Table plans). The plan
 endpoint for members builds its answer from named fields, so no rank, pick, score, player ID or draft can
@@ -350,6 +361,7 @@ everyone.
 | Invite code checks | 10 a minute per client IP (`JOIN_LIMIT`) across `POST /groups/invite` and `POST /groups/join`, before the code is looked up. Over it: 429 as above | `worker/src/groups.test.ts` (the 11th check refused) |
 | Writes per player | 20 a minute per authenticated player, counted in `requirePlayer` after the secret is checked, so a stranger who knows a player's ID cannot use up that player's limit. Over it: 429 as above | `worker/src/limits.test.ts` |
 | Suggestions per night | 30 (`API_LIMITS.suggestionsPerNight`), counted inside the insert statement of `POST /nights/:nightId/suggestions`, so requests racing for the last place cannot pass it; over it: 409 `cap-reached`, through `capReached` in `worker/src/limits.ts`. Withdrawn games do not count | `worker/src/suggestions.test.ts` (the 31st refused, and eight at once for the 30th place), `worker/src/limits.test.ts` (the helper) |
+| Date options per night | 2 to 8 (`DATE_POLL_LIMITS`), held by the request schema: every request that sets options sends the whole list, so no count is kept apart from it; a member's answers are at most one per option | `packages/core/src/datePolls.test.ts` |
 | Plans per night | A plan names at most 30 tables and 60 players, each once, and fits the 16 KB body with room to spare. A night keeps its last 20 versions and the two latest published ones (`PLAN_LIMITS` in `packages/core/src/plans.ts`), so saving in a loop does not grow the database | `packages/core/src/plans.test.ts`, `worker/src/plans.test.ts` |
 | Text fields | 200 characters (`API_LIMITS.textFieldMax`) unless a field has a tighter cap of its own (display names: 24). Free-text fields take their cap from it in their `packages/core` schema | `packages/core/src/limits.test.ts`, and each schema's tests |
 | D1's daily limit | When D1 refuses a query because the free plan's rows read or written for the day are used up, the Worker answers 503 `daily-limit` with `Retry-After` until midnight UTC, and the app shows "gameSeater is resting" with the reset time in the viewer's zone | `worker/src/errors.test.ts` (D1's documented messages), `app/src/App.test.tsx`, `e2e/onboarding.spec.ts` |

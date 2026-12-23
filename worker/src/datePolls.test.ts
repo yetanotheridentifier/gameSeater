@@ -1,0 +1,531 @@
+import type { MyResponse, NightDetail, NightSummary, Planning } from '@gameseater/core'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createGroup, join, register, send, type GroupFixture, type Player } from './groupFixtures.ts'
+import { startWorker, type TestWorker } from './testWorker.ts'
+
+/**
+ * Date polls (FR-DP-1 to 9): a night made with date options instead of a date, answered by members and
+ * then picked, against the Worker in the local Workers runtime with a local D1 database. Who may call each
+ * endpoint is in the authorisation matrix; these tests pin what each one does.
+ */
+let worker: TestWorker
+/** A group of its own for each test, with `sam` organising and `ann` and `ben` plain members. */
+let group: GroupFixture
+let sam: Player
+let ann: Player
+let ben: Player
+
+beforeAll(async () => {
+  worker = await startWorker()
+})
+
+afterAll(async () => {
+  await worker.close()
+})
+
+beforeEach(async () => {
+  group = await createGroup(worker)
+  sam = await memberOf('Sam K')
+  ann = await memberOf('Ann L')
+  ben = await memberOf('Ben M')
+})
+
+async function memberOf(name: string) {
+  const player = await register(worker.fetch, name)
+  await join(worker.fetch, player, group.groupId, group.joinCode)
+  return player
+}
+
+async function db() {
+  return (await worker.harness.getWorker<Env>().getEnv()).DB
+}
+
+const HOUR = 3_600_000
+const fromNow = (hours: number) => new Date(Date.now() + hours * HOUR).toISOString()
+const option = (hours: number) => ({ id: crypto.randomUUID(), startsAt: fromNow(hours) })
+
+const get = (player: Player, path: string) => send(worker.fetch, 'GET', path, player)
+const read = async (player: Player, nightId: string) => (await (await get(player, `/nights/${nightId}`)).json()) as NightDetail
+const list = async (player: Player, query = '') =>
+  (await (await get(player, `/nights${query}`)).json()) as NightSummary[]
+const putOptions = (player: Player, nightId: string, options: unknown) =>
+  send(worker.fetch, 'PUT', `/nights/${nightId}/date-options`, player, { options })
+const answer = (player: Player, nightId: string, answers: [string, string][], best: string | null = null) =>
+  send(worker.fetch, 'PUT', `/nights/${nightId}/my-date-answers`, player, {
+    answers: answers.map(([optionId, reply]) => ({ optionId, answer: reply })),
+    best,
+  })
+const pick = (player: Player, nightId: string, body: unknown) =>
+  send(worker.fetch, 'POST', `/nights/${nightId}/pick-date`, player, body)
+const suggest = (player: Player, nightId: string, name = 'Wingspan', extra: Record<string, unknown> = {}) =>
+  send(worker.fetch, 'POST', `/nights/${nightId}/suggestions`, player, {
+    id: crypto.randomUUID(),
+    name,
+    preferredPlayers: 4,
+    ...extra,
+  })
+const respond = (player: Player, nightId: string, body: unknown) =>
+  send(worker.fetch, 'PUT', `/nights/${nightId}/my-response`, player, body)
+const patch = (player: Player, nightId: string, body: unknown) =>
+  send(worker.fetch, 'PATCH', `/nights/${nightId}`, player, body)
+
+type Poll = { nightId: string; options: { id: string; startsAt: string }[] }
+
+/** A night finding a date, made by `sam`, with options 2, 3 and 4 days from now unless told otherwise. */
+async function createPoll(options = [option(48), option(72), option(96)], extra: Record<string, unknown> = {}): Promise<Poll> {
+  const nightId = crypto.randomUUID()
+  const response = await send(worker.fetch, 'POST', `/groups/${group.groupId}/nights`, sam, {
+    id: nightId,
+    timeZone: 'Europe/London',
+    dateOptions: options,
+    ...extra,
+  })
+  expect(response.status).toBe(201)
+  return { nightId, options: options.toSorted((a, b) => a.startsAt.localeCompare(b.startsAt)) }
+}
+
+/** Sets an option's start straight in D1, for times the API refuses. */
+async function moveOption(optionId: string, startsAt: string) {
+  await (await db()).prepare('UPDATE date_options SET starts_at_utc = ? WHERE id = ?').bind(startsAt, optionId).run()
+}
+
+describe('POST /groups/:groupId/nights with date options', () => {
+  it('makes a night finding a date, with no start, its options soonest first and nothing the caller can do yet', async () => {
+    const options = [option(96), option(48)]
+    const nightId = crypto.randomUUID()
+    const response = await send(worker.fetch, 'POST', `/groups/${group.groupId}/nights`, sam, {
+      id: nightId,
+      timeZone: 'Europe/London',
+      dateOptions: options,
+    })
+    expect(response.status).toBe(201)
+    const night = (await response.json()) as NightDetail
+    expect(night).toMatchObject({
+      id: nightId,
+      status: 'finding_date',
+      startsAt: null,
+      location: null,
+      dateOptionCount: 2,
+      myAttendance: null,
+      canRespond: false,
+      canSuggest: false,
+      canEdit: true,
+      canPlan: false,
+    })
+    expect(night.dateOptions).toEqual(
+      [options[1]!, options[0]!].map(({ id, startsAt }) => ({
+        id,
+        startsAt,
+        yes: 0,
+        maybe: 0,
+        best: 0,
+        enough: false,
+        myAnswer: null,
+        myBest: false,
+      })),
+    )
+  })
+
+  it('keeps a location given with the options', async () => {
+    const { nightId } = await createPoll(undefined, { location: 'The Dice Box' })
+    expect((await read(sam, nightId)).location).toBe('The Dice Box')
+  })
+
+  it('refuses an option that has already started', async () => {
+    const response = await send(worker.fetch, 'POST', `/groups/${group.groupId}/nights`, sam, {
+      id: crypto.randomUUID(),
+      timeZone: 'Europe/London',
+      dateOptions: [option(48), option(-1)],
+    })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'starts-in-past' })
+  })
+
+  it('refuses an option ID another night has', async () => {
+    const { options } = await createPoll()
+    const response = await send(worker.fetch, 'POST', `/groups/${group.groupId}/nights`, sam, {
+      id: crypto.randomUUID(),
+      timeZone: 'Europe/London',
+      dateOptions: [options[0]!, option(200)],
+    })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'id-taken' })
+  })
+})
+
+describe('PUT /nights/:nightId/my-date-answers', () => {
+  it('saves answers and Best for me, which every member sees as counts and the caller as their own', async () => {
+    const { nightId, options } = await createPoll()
+    const [first, second, third] = options.map(({ id }) => id) as [string, string, string]
+    expect((await answer(ann, nightId, [[first, 'yes'], [second, 'maybe'], [third, 'no']], second)).status).toBe(200)
+    const saved = await answer(ben, nightId, [[first, 'yes']], first)
+    expect(saved.status).toBe(200)
+    const ownView = (await saved.json()) as NightDetail
+    expect(ownView.dateOptions.map(({ yes, maybe, best, myAnswer, myBest }) => ({ yes, maybe, best, myAnswer, myBest }))).toEqual([
+      { yes: 2, maybe: 0, best: 1, myAnswer: 'yes', myBest: true },
+      { yes: 0, maybe: 1, best: 1, myAnswer: null, myBest: false },
+      { yes: 0, maybe: 0, best: 0, myAnswer: null, myBest: false },
+    ])
+    const samView = await read(sam, nightId)
+    expect(samView.dateOptions.map(({ yes, myAnswer }) => ({ yes, myAnswer }))).toEqual([
+      { yes: 2, myAnswer: null },
+      { yes: 0, myAnswer: null },
+      { yes: 0, myAnswer: null },
+    ])
+    expect(JSON.stringify(samView)).not.toContain('Ann L')
+  })
+
+  it('replaces all of the caller’s answers, so an option left out is unanswered again', async () => {
+    const { nightId, options } = await createPoll()
+    await answer(ann, nightId, [[options[0]!.id, 'yes'], [options[1]!.id, 'yes']], options[0]!.id)
+    await answer(ann, nightId, [[options[1]!.id, 'no']])
+    const night = await read(ann, nightId)
+    expect(night.dateOptions.map(({ myAnswer, myBest, best }) => ({ myAnswer, myBest, best }))).toEqual([
+      { myAnswer: null, myBest: false, best: 0 },
+      { myAnswer: 'no', myBest: false, best: 0 },
+      { myAnswer: null, myBest: false, best: 0 },
+    ])
+  })
+
+  it('refuses Best for me on a No', async () => {
+    const { nightId, options } = await createPoll()
+    expect((await answer(ann, nightId, [[options[0]!.id, 'no']], options[0]!.id)).status).toBe(400)
+  })
+
+  it('refuses an option of another night, and saves none of the answers', async () => {
+    const { nightId, options } = await createPoll()
+    const other = await createPoll()
+    const response = await answer(ann, nightId, [[options[0]!.id, 'yes'], [other.options[0]!.id, 'yes']])
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'option-gone' })
+    expect((await read(ann, nightId)).dateOptions[0]!.myAnswer).toBeNull()
+  })
+
+  it('refuses a night with a date', async () => {
+    const { nightId, options } = await createPoll()
+    await pick(sam, nightId, { optionId: options[0]!.id, location: 'Home' })
+    const response = await answer(ann, nightId, [[options[1]!.id, 'yes']])
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'not-finding-date' })
+  })
+})
+
+describe('Enough, per option', () => {
+  it('counts the Yes answers against the games of the members who said Yes to that option', async () => {
+    const { nightId, options } = await createPoll()
+    const [first, second] = options.map(({ id }) => id) as [string, string]
+    // Ann's game takes 2 at least; Ben's takes 3.
+    await answer(ann, nightId, [[first, 'yes'], [second, 'maybe']])
+    await answer(ben, nightId, [[first, 'yes'], [second, 'yes']])
+    expect((await suggest(ann, nightId, 'Patchwork', { preferredPlayers: 2, minPlayers: 2 })).status).toBe(201)
+    expect((await suggest(ben, nightId, 'Wingspan', { preferredPlayers: 4, minPlayers: 3 })).status).toBe(201)
+    await answer(sam, nightId, [[second, 'yes']])
+    const [one, two] = (await read(sam, nightId)).dateOptions
+    // Option 1: Ann and Ben said Yes, and Ann's game takes 2. Option 2: Ben and Sam, and only Ben's game counts.
+    expect(one).toMatchObject({ yes: 2, enough: true })
+    expect(two).toMatchObject({ yes: 2, enough: false })
+  })
+})
+
+describe('suggesting and ranking while the date is open', () => {
+  it('lets only a member with a Yes on some option suggest a game', async () => {
+    const { nightId, options } = await createPoll()
+    const refused = await suggest(ann, nightId)
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({ error: 'needs-yes' })
+    await answer(ann, nightId, [[options[0]!.id, 'maybe']])
+    expect((await read(ann, nightId)).canSuggest).toBe(false)
+    expect((await suggest(ann, nightId)).status).toBe(409)
+    await answer(ann, nightId, [[options[0]!.id, 'yes']])
+    expect((await read(ann, nightId)).canSuggest).toBe(true)
+    expect((await suggest(ann, nightId)).status).toBe(201)
+  })
+
+  it('keeps a game whose suggester changes away from Yes, and lets them withdraw it', async () => {
+    const { nightId, options } = await createPoll()
+    await answer(ann, nightId, [[options[0]!.id, 'yes']])
+    const gameId = crypto.randomUUID()
+    await send(worker.fetch, 'POST', `/nights/${nightId}/suggestions`, ann, { id: gameId, name: 'Heat', preferredPlayers: 4 })
+    await answer(ann, nightId, [[options[0]!.id, 'no']])
+    const night = await read(ann, nightId)
+    expect(night.suggestions.map(({ name, canEdit }) => ({ name, canEdit }))).toEqual([{ name: 'Heat', canEdit: true }])
+    const withdrawn = await send(worker.fetch, 'PATCH', `/suggestions/${gameId}`, ann, { withdraw: true })
+    expect(withdrawn.status).toBe(200)
+  })
+
+  it('lets a member rank only with a Yes or Maybe on some option, and with no attendance', async () => {
+    const { nightId, options } = await createPoll()
+    await answer(sam, nightId, [[options[0]!.id, 'yes']])
+    const gameId = crypto.randomUUID()
+    await send(worker.fetch, 'POST', `/nights/${nightId}/suggestions`, sam, { id: gameId, name: 'Heat', preferredPlayers: 4 })
+    const ranking = [{ gameId, rank: 1, canTeach: true }]
+
+    const unanswered = await respond(ann, nightId, { ranking })
+    expect(unanswered.status).toBe(409)
+    expect(await unanswered.json()).toEqual({ error: 'needs-yes-or-maybe' })
+    await answer(ann, nightId, [[options[0]!.id, 'no'], [options[1]!.id, 'no']])
+    expect((await read(ann, nightId)).canRespond).toBe(false)
+    expect((await respond(ann, nightId, { ranking })).status).toBe(409)
+
+    await answer(ann, nightId, [[options[0]!.id, 'maybe']])
+    expect((await read(ann, nightId)).canRespond).toBe(true)
+    const saved = await respond(ann, nightId, { ranking })
+    expect(saved.status).toBe(200)
+    expect(((await saved.json()) as NightDetail).suggestions[0]).toMatchObject({ rankedBy: 1, teachers: 0 })
+    const mine = (await (await get(ann, `/nights/${nightId}/my-response`)).json()) as MyResponse
+    expect(mine).toEqual({ attendance: null, ranking })
+
+    // Back to No everywhere: the ranking is kept but counts for nothing.
+    await answer(ann, nightId, [[options[0]!.id, 'no']])
+    expect((await read(sam, nightId)).suggestions[0]).toMatchObject({ rankedBy: 0 })
+  })
+
+  it('refuses attendance while the date is open, and a ranking without attendance once it has a date', async () => {
+    const { nightId, options } = await createPoll()
+    await answer(ann, nightId, [[options[0]!.id, 'yes']])
+    const early = await respond(ann, nightId, { attendance: 'yes', ranking: [] })
+    expect(early.status).toBe(400)
+    expect(await early.json()).toEqual({ error: 'invalid-body', fields: ['attendance'] })
+    await pick(sam, nightId, { optionId: options[0]!.id, location: 'Home' })
+    const late = await respond(ann, nightId, { ranking: [] })
+    expect(late.status).toBe(400)
+    expect(await late.json()).toEqual({ error: 'invalid-body', fields: ['attendance'] })
+  })
+})
+
+describe('PUT /nights/:nightId/date-options', () => {
+  it('keeps the answers of options kept, drops those of options removed, and adds new ones', async () => {
+    const { nightId, options } = await createPoll()
+    const [first, second, third] = options as [Poll['options'][0], Poll['options'][0], Poll['options'][0]]
+    await answer(ann, nightId, [[first.id, 'yes'], [second.id, 'maybe']], second.id)
+    const added = option(120)
+    const response = await putOptions(sam, nightId, [first, third, added])
+    expect(response.status).toBe(200)
+    const night = (await response.json()) as NightDetail
+    expect(night.dateOptions.map(({ id }) => id)).toEqual([first.id, third.id, added.id])
+    const own = await read(ann, nightId)
+    expect(own.dateOptions.map(({ myAnswer, myBest }) => ({ myAnswer, myBest }))).toEqual([
+      { myAnswer: 'yes', myBest: false },
+      { myAnswer: null, myBest: false },
+      { myAnswer: null, myBest: false },
+    ])
+    const { results } = await (await db())
+      .prepare('SELECT option_id FROM date_answers WHERE night_id = ?')
+      .bind(nightId)
+      .all<{ option_id: string }>()
+    expect(results.map(row => row.option_id)).toEqual([first.id])
+  })
+
+  it('refuses to change the start of an option already there', async () => {
+    const { nightId, options } = await createPoll()
+    const response = await putOptions(sam, nightId, [{ ...options[0]!, startsAt: fromNow(300) }, options[1]!])
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'option-changed' })
+  })
+
+  it('refuses a new option that has started, but keeps an old one that has', async () => {
+    const { nightId, options } = await createPoll()
+    expect((await putOptions(sam, nightId, [options[0]!, option(-1)])).status).toBe(400)
+    const started = new Date(Date.now() - HOUR).toISOString()
+    await moveOption(options[0]!.id, started)
+    expect((await putOptions(sam, nightId, [{ ...options[0]!, startsAt: started }, options[1]!])).status).toBe(200)
+  })
+
+  it('is for the organiser and admins only', async () => {
+    const { nightId, options } = await createPoll()
+    expect((await putOptions(ann, nightId, options.slice(0, 2))).status).toBe(403)
+    expect((await putOptions(group.admin, nightId, options.slice(0, 2))).status).toBe(200)
+  })
+
+  it('refuses a night with a date', async () => {
+    const { nightId, options } = await createPoll()
+    await pick(sam, nightId, { optionId: options[0]!.id, location: 'Home' })
+    const response = await putOptions(sam, nightId, [option(48), option(72)])
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'not-finding-date' })
+  })
+})
+
+describe('POST /nights/:nightId/pick-date', () => {
+  it('gives the night the option’s date, makes each answer to it attendance and deletes the poll', async () => {
+    const { nightId, options } = await createPoll()
+    const [first, second] = options as [Poll['options'][0], Poll['options'][0]]
+    await answer(ann, nightId, [[first.id, 'maybe'], [second.id, 'yes']], second.id)
+    await answer(ben, nightId, [[first.id, 'no'], [second.id, 'yes']])
+    await answer(sam, nightId, [[second.id, 'yes']])
+    const gameId = crypto.randomUUID()
+    await send(worker.fetch, 'POST', `/nights/${nightId}/suggestions`, sam, { id: gameId, name: 'Heat', preferredPlayers: 4 })
+    // Sam ranks the game, but has not answered the option picked: they start unanswered.
+    expect((await respond(sam, nightId, { ranking: [{ gameId, rank: 1, canTeach: false }] })).status).toBe(200)
+
+    const response = await pick(sam, nightId, { optionId: first.id, location: 'The Dice Box' })
+    expect(response.status).toBe(200)
+    const night = (await response.json()) as NightDetail
+    expect(night).toMatchObject({
+      status: 'open',
+      startsAt: first.startsAt,
+      location: 'The Dice Box',
+      dateOptionCount: 0,
+      dateOptions: [],
+      myAttendance: null,
+      attendees: [{ displayName: 'Ann L', attendance: 'maybe' }],
+      declined: 1,
+      canPlan: true,
+    })
+    expect((await read(ann, nightId)).myAttendance).toBe('maybe')
+    expect((await read(ben, nightId)).myAttendance).toBe('no')
+    const mine = (await (await get(sam, `/nights/${nightId}/my-response`)).json()) as MyResponse
+    expect(mine).toEqual({ attendance: null, ranking: [] })
+    const planning = (await (await get(sam, `/nights/${nightId}/plans`)).json()) as Planning
+    expect(planning.notReplied).toEqual(['Group Admin', 'Sam K'])
+
+    const database = await db()
+    for (const table of ['date_options', 'date_answers']) {
+      const left = await database.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE night_id = ?`).bind(nightId).first<{ n: number }>()
+      expect(left?.n).toBe(0)
+    }
+    // Not undoable: the night has no poll left to pick from.
+    const again = await pick(sam, nightId, { optionId: second.id })
+    expect(again.status).toBe(409)
+    expect(await again.json()).toEqual({ error: 'not-finding-date' })
+  })
+
+  it('clears the rankings and Can teach ticks of members who did not answer Yes or Maybe, and keeps the rest', async () => {
+    const { nightId, options } = await createPoll()
+    const [first, second] = options as [Poll['options'][0], Poll['options'][0]]
+    const gameId = crypto.randomUUID()
+    // Yes and Maybe on the option to be picked; No and unanswered on it, each with a Yes elsewhere to be let rank.
+    await answer(ann, nightId, [[first.id, 'yes']])
+    await answer(ben, nightId, [[first.id, 'maybe']])
+    await answer(group.admin, nightId, [[first.id, 'no'], [second.id, 'yes']])
+    await answer(sam, nightId, [[second.id, 'yes']])
+    expect((await suggest(sam, nightId, 'Heat', { id: gameId })).status).toBe(201)
+    const ranking = { ranking: [{ gameId, rank: 1, canTeach: true }] }
+    for (const player of [ann, ben, group.admin, sam]) expect((await respond(player, nightId, ranking)).status).toBe(200)
+
+    expect((await pick(sam, nightId, { optionId: first.id, location: 'Home' })).status).toBe(200)
+
+    const mine = async (player: Player) => ((await (await get(player, `/nights/${nightId}/my-response`)).json()) as MyResponse)
+    expect(await mine(ann)).toEqual({ attendance: 'yes', ranking: ranking.ranking })
+    expect(await mine(ben)).toEqual({ attendance: 'maybe', ranking: ranking.ranking })
+    expect(await mine(group.admin)).toEqual({ attendance: 'no', ranking: [] })
+    expect(await mine(sam)).toEqual({ attendance: null, ranking: [] })
+    const rows = await (await db()).prepare('SELECT player_id FROM preferences WHERE night_id = ?').bind(nightId).all<{ player_id: string }>()
+    expect(rows.results.map(row => row.player_id).sort()).toEqual([ann.id, ben.id].sort())
+  })
+
+  it('keeps the night’s location when none is given, and needs one when it has none', async () => {
+    const withPlace = await createPoll(undefined, { location: 'The Dice Box' })
+    expect(await (await pick(sam, withPlace.nightId, { optionId: withPlace.options[0]!.id })).json()).toMatchObject({
+      location: 'The Dice Box',
+    })
+    const without = await createPoll()
+    const response = await pick(sam, without.nightId, { optionId: without.options[0]!.id })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'location-needed' })
+  })
+
+  it('refuses an option that has started, or one of another night', async () => {
+    const { nightId, options } = await createPoll()
+    await moveOption(options[0]!.id, new Date(Date.now() - HOUR).toISOString())
+    const started = await pick(sam, nightId, { optionId: options[0]!.id, location: 'Home' })
+    expect(started.status).toBe(400)
+    expect(await started.json()).toEqual({ error: 'starts-in-past' })
+    const other = await createPoll()
+    const elsewhere = await pick(sam, nightId, { optionId: other.options[0]!.id, location: 'Home' })
+    expect(elsewhere.status).toBe(409)
+    expect(await elsewhere.json()).toEqual({ error: 'option-gone' })
+  })
+
+  it('is for the organiser and admins only', async () => {
+    const { nightId, options } = await createPoll()
+    expect((await pick(ann, nightId, { optionId: options[0]!.id, location: 'Home' })).status).toBe(403)
+    expect((await pick(group.admin, nightId, { optionId: options[0]!.id, location: 'Home' })).status).toBe(200)
+  })
+})
+
+describe('PATCH /nights/:nightId while the date is open', () => {
+  it('refuses to lock the night, so its tables cannot be planned', async () => {
+    const { nightId } = await createPoll()
+    const response = await patch(sam, nightId, { locked: true })
+    expect(response.status).toBe(409)
+    expect((await read(sam, nightId)).status).toBe('finding_date')
+    const plan = await send(worker.fetch, 'POST', `/nights/${nightId}/plans`, sam, {
+      id: crypto.randomUUID(),
+      tables: [],
+      publish: false,
+    })
+    expect(plan.status).toBe(409)
+  })
+
+  it('refuses a start time, which only a pick gives, but takes a location', async () => {
+    const { nightId } = await createPoll()
+    const dated = await patch(sam, nightId, { startsAt: fromNow(48), location: 'Home' })
+    expect(dated.status).toBe(409)
+    expect(await dated.json()).toEqual({ error: 'finding-date' })
+    const placed = await patch(sam, nightId, { location: 'Home' })
+    expect(placed.status).toBe(200)
+    expect(await placed.json()).toMatchObject({ status: 'finding_date', location: 'Home', startsAt: null })
+  })
+
+  it('cancels it as any night, keeping its options', async () => {
+    const { nightId } = await createPoll()
+    const response = await patch(sam, nightId, { cancel: true })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ status: 'cancelled', startsAt: null, dateOptionCount: 3, canEdit: false })
+  })
+})
+
+describe('GET /nights with nights finding a date', () => {
+  it('lists one under Upcoming by its earliest option still to come, and under Past once every option has passed', async () => {
+    const dated = crypto.randomUUID()
+    await send(worker.fetch, 'POST', `/groups/${group.groupId}/nights`, sam, {
+      id: dated,
+      startsAt: fromNow(60),
+      timeZone: 'Europe/London',
+      location: 'Home',
+    })
+    const soon = await createPoll([option(10), option(50), option(200)])
+    await moveOption(soon.options[0]!.id, new Date(Date.now() - 30 * HOUR).toISOString())
+    const later = await createPoll([option(70), option(80)])
+    const upcoming = await list(ann)
+    expect(upcoming.map(({ id }) => id)).toEqual([soon.nightId, dated, later.nightId])
+    expect(upcoming[0]).toMatchObject({ status: 'finding_date', startsAt: null, dateOptionCount: 3 })
+
+    for (const { id } of later.options) await moveOption(id, new Date(Date.now() - 2 * HOUR).toISOString())
+    expect((await list(ann)).map(({ id }) => id)).toEqual([soon.nightId, dated])
+    expect((await list(ann, '?to=now')).map(({ id }) => id)).toEqual([later.nightId])
+  })
+})
+
+describe('the scheduled purge, for nights with no date', () => {
+  async function runCronAt(scheduledTime: string) {
+    const result = await worker.harness.getWorker<Env>().scheduled({ cron: '17 3 * * *', scheduledTime: new Date(scheduledTime) })
+    expect(result.outcome).toBe('ok')
+  }
+
+  it('deletes one 3 months after its latest option, and keeps it until then', async () => {
+    const { nightId, options } = await createPoll([option(48), option(72)])
+    await moveOption(options[0]!.id, '2026-01-01T19:00:00.000Z')
+    await moveOption(options[1]!.id, '2026-01-15T03:17:00.000Z')
+    const exists = async () =>
+      (await (await db()).prepare('SELECT 1 FROM nights WHERE id = ?').bind(nightId).first()) !== null
+    await runCronAt('2026-04-15T03:16:59.999Z')
+    expect(await exists()).toBe(true)
+    await runCronAt('2026-04-15T03:17:00.000Z')
+    expect(await exists()).toBe(false)
+  })
+})
+
+describe('deleting a player', () => {
+  it('deletes their date answers', async () => {
+    const { nightId, options } = await createPoll()
+    await answer(ann, nightId, [[options[0]!.id, 'yes']], options[0]!.id)
+    expect((await send(worker.fetch, 'PATCH', `/players/${ann.id}`, ann, { delete: true })).status).toBe(204)
+    const left = await (await db())
+      .prepare('SELECT COUNT(*) AS n FROM date_answers WHERE player_id = ?')
+      .bind(ann.id)
+      .first<{ n: number }>()
+    expect(left?.n).toBe(0)
+  })
+})

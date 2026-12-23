@@ -33,8 +33,11 @@ describe('saveResponseBodySchema', () => {
     expect(saveResponseBodySchema.safeParse({ attendance: 'yes', ranking }).success).toBe(true)
   })
 
+  it('takes a ranking with no attendance, for a night still finding a date (FR-DP-3)', () => {
+    expect(saveResponseBodySchema.parse({ ranking: ranked(1) })).toEqual({ ranking: ranked(1) })
+  })
+
   it.each([
-    ['no attendance', { ranking: [] }],
     ['null attendance', { attendance: null, ranking: [] }],
     ['another attendance', { attendance: 'late', ranking: [] }],
     ['no ranking', { attendance: 'yes' }],

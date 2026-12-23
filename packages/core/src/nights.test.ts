@@ -197,7 +197,7 @@ describe('request bodies', () => {
     expect(updateNightBodySchema.parse(edit)).toEqual(edit)
     expect(updateNightBodySchema.parse({ cancel: true })).toEqual({ cancel: true })
     for (const locked of [true, false]) expect(updateNightBodySchema.parse({ locked })).toEqual({ locked })
-    for (const bad of [{ ...edit, locked: true }, { locked: 'yes' }, { ...edit, cancel: true }, { cancel: false }, { location: 'Here' }, { status: 'open' }, {}]) {
+    for (const bad of [{ ...edit, locked: true }, { locked: 'yes' }, { ...edit, cancel: true }, { cancel: false }, { location: 'Here', cancel: true }, { status: 'open' }, {}]) {
       expect(updateNightBodySchema.safeParse(bad).success).toBe(false)
     }
   })

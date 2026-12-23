@@ -27,6 +27,8 @@ import { answerNight, invalidQuery, nightClosed, requireNight, seenNight, type N
 export const suggestions = new Hono<NightsEnv>()
 
 const duplicate = (c: Context) => c.json({ error: 'duplicate' }, 409)
+/** The night is finding a date and the caller has said Yes to none of its options (FR-DP-3). */
+const needsYes = (c: Context) => c.json({ error: 'needs-yes' }, 409)
 
 /** Whose a suggestion is and on which night, withdrawn or not. */
 const findRow = (db: D1Database, id: string) =>
@@ -54,7 +56,7 @@ suggestions.post('/nights/:nightId/suggestions', requirePlayer, requireNight, as
   const body = await parseBody(c, createSuggestionBodySchema)
   if (!body.ok) return body.response
   const night = c.var.night
-  if (!night.canSuggest) return nightClosed(c)
+  if (!night.canSuggest) return c.var.takesGames ? needsYes(c) : nightClosed(c)
   const { id, name, preferredPlayers, minPlayers, maxPlayers } = body.data
   const db = c.env.DB
   const key = nameKey(name)
@@ -64,7 +66,8 @@ suggestions.post('/nights/:nightId/suggestions', requirePlayer, requireNight, as
       `INSERT INTO suggestions
          (id, night_id, name, name_key, preferred_players, min_players, max_players, suggested_by, created_at)
        SELECT ?, n.id, ?, ?, ?, ?, ?, ?, ? FROM nights n
-       WHERE n.id = ? AND n.status = 'open'
+       WHERE n.id = ? AND (n.status = 'open' OR (n.status = 'finding_date' AND EXISTS (
+           SELECT 1 FROM date_answers a WHERE a.night_id = n.id AND a.player_id = ? AND a.answer = 'yes')))
          AND (SELECT COUNT(*) FROM suggestions s WHERE s.night_id = n.id AND s.withdrawn_at IS NULL) < ?
        ON CONFLICT DO NOTHING`,
     )
@@ -78,6 +81,7 @@ suggestions.post('/nights/:nightId/suggestions', requirePlayer, requireNight, as
       c.var.player.id,
       now(),
       night.id,
+      c.var.player.id,
       API_LIMITS.suggestionsPerNight,
     )
     .run()
@@ -93,8 +97,9 @@ suggestions.post('/nights/:nightId/suggestions', requirePlayer, requireNight, as
     .prepare('SELECT COUNT(*) AS count FROM suggestions WHERE night_id = ? AND withdrawn_at IS NULL')
     .bind(night.id)
   if (await capReached(live, API_LIMITS.suggestionsPerNight)) return capReachedResponse(c)
-  // Locked or cancelled since the request began.
-  return nightClosed(c)
+  // Locked or cancelled since the request began, or the caller's Yes has gone.
+  const seen = await seenNight(db, night.id, c.var.player.id)
+  return seen?.takesGames ? needsYes(c) : nightClosed(c)
 })
 
 /**
@@ -141,9 +146,10 @@ suggestions.patch('/suggestions/:suggestionId', requirePlayer, async c => {
   const change = body.data
   if (!own && !('withdraw' in change)) return refuse()
   if (withdrawn) return 'withdraw' in change ? answerNight(c, suggestion.night_id) : notFound(c)
-  if (!seen.night.canSuggest) return nightClosed(c)
+  if (!seen.takesGames) return nightClosed(c)
 
-  const live = "id = ?1 AND withdrawn_at IS NULL AND EXISTS (SELECT 1 FROM nights n WHERE n.id = night_id AND n.status = 'open')"
+  const live =
+    "id = ?1 AND withdrawn_at IS NULL AND EXISTS (SELECT 1 FROM nights n WHERE n.id = night_id AND n.status IN ('open', 'finding_date'))"
   if ('withdraw' in change) {
     const [, , done] = await db.batch([
       db

@@ -1,4 +1,4 @@
-import { NO_TEACHER, nightTime, type NightDetail as Night, type PublishedPlan } from '@gameseater/core'
+import { NO_TEACHER, type NightDetail as Night, type PublishedPlan } from '@gameseater/core'
 import { useEffect, useState } from 'react'
 import type { NightsApi } from '../nights/Nights.tsx'
 import type { StoredPlayer } from '../player.ts'
@@ -6,6 +6,7 @@ import ScreenHeader from '../ScreenHeader.tsx'
 import { toast } from '../ui.ts'
 import { countsText } from './planText.ts'
 import TableCard, { seatItem, SeatName, seatRow, Teaching } from './TableCard.tsx'
+import { nightWhen } from '../nights/nightText.ts'
 
 /**
  * S10 as every member sees it once the plan is published (FR-TP-7): each table, their own first and
@@ -41,7 +42,7 @@ export default function Tables({
     <div className="flex h-full flex-col">
       <ScreenHeader title="Tables" onBack={onBack} />
       <p className="px-4 py-3 text-callout wrap-anywhere text-ink-muted">
-        {`${night.groupName} · ${nightTime(night.startsAt).date} · ${night.location}`}
+        {`${night.groupName} · ${nightWhen(night).date} · ${night.location}`}
       </p>
       {failed && (
         <div role="status" className={`${toast} mx-4`}>

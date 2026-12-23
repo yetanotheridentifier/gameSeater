@@ -50,19 +50,57 @@ export const locationSchema = freeTextSchema(LOCATION_CHARACTERS, 'use letters, 
 /** `GET /groups/:groupId/locations`: the group's past locations that start with what was typed. */
 export const locationListSchema = z.array(locationSchema)
 
-/** `POST /groups/:groupId/nights`: the client's new night ID, and the night. */
-export const createNightBodySchema = z.strictObject({
-  id: nightIdSchema,
-  startsAt: startsAtSchema,
-  /** The creator's IANA time zone (NFR-8). */
-  timeZone: timeZoneSchema,
-  location: locationSchema,
+export const DATE_POLL_LIMITS = Object.freeze({
+  /** Fewest and most date options a night finding a date holds (FR-DP-1, FR-DP-5). */
+  optionsMin: 2,
+  optionsMax: 8,
 })
+
+/** A date option ID: a UUIDv4 the client makes, like a night ID. */
+export const dateOptionIdSchema = playerIdSchema
+
+/** One date option (FR-DP-1): its ID and when the night would start. */
+export const dateOptionSchema = z.strictObject({ id: dateOptionIdSchema, startsAt: startsAtSchema })
+
+/**
+ * The date options of a night finding a date, whole: 2 to 8, no two the same option or at the same
+ * start. Whether each is in the future when added depends on the clock, so the Worker checks that.
+ */
+export const dateOptionsSchema = z
+  .array(dateOptionSchema)
+  .min(DATE_POLL_LIMITS.optionsMin)
+  .max(DATE_POLL_LIMITS.optionsMax)
+  .refine(list => new Set(list.map(option => option.id)).size === list.length, 'must not repeat an option')
+  .refine(list => new Set(list.map(option => option.startsAt)).size === list.length, 'must not repeat a start time')
+
+/**
+ * `POST /groups/:groupId/nights`: the client's new night ID, and the night: with its date (FR-GN-1), or
+ * with date options for the group to answer and a location only if it is known (Find a date, FR-DP-1).
+ */
+export const createNightBodySchema = z.union([
+  z.strictObject({
+    id: nightIdSchema,
+    startsAt: startsAtSchema,
+    /** The creator's IANA time zone (NFR-8). */
+    timeZone: timeZoneSchema,
+    location: locationSchema,
+  }),
+  z.strictObject({
+    id: nightIdSchema,
+    timeZone: timeZoneSchema,
+    location: locationSchema.optional(),
+    dateOptions: dateOptionsSchema,
+  }),
+])
 export type CreateNightBody = z.infer<typeof createNightBodySchema>
 
-/** `PATCH /nights/:nightId`, for the organiser and group admins: edit, cancel (FR-GN-4), lock or unlock (FR-TP-1). */
+/**
+ * `PATCH /nights/:nightId`, for the organiser and group admins: edit, cancel (FR-GN-4), lock or unlock
+ * (FR-TP-1). A night still finding a date has no start to edit, only its location.
+ */
 export const updateNightBodySchema = z.union([
   z.strictObject({ startsAt: startsAtSchema, location: locationSchema }),
+  z.strictObject({ location: locationSchema }),
   z.strictObject({ cancel: z.literal(true) }),
   z.strictObject({ locked: z.boolean() }),
 ])
@@ -74,19 +112,41 @@ export const nightListQuerySchema = z
   .transform((query): NightList => ('to' in query ? 'past' : 'upcoming'))
 export type NightList = 'upcoming' | 'past'
 
-/** One night in a list (S5). */
+/**
+ * One night in a list (S5). A night finding a date (FR-DP-8) has no start, maybe no location, and its
+ * number of date options instead; it keeps them if it is cancelled before a date is picked.
+ */
 export const nightSummarySchema = z.object({
   id: nightIdSchema,
   groupId: groupIdSchema,
   groupName: groupNameSchema,
-  startsAt: startsAtSchema,
-  location: locationSchema,
-  status: z.enum(['open', 'locked', 'cancelled']),
+  startsAt: startsAtSchema.nullable(),
+  location: locationSchema.nullable(),
+  status: z.enum(['finding_date', 'open', 'locked', 'cancelled']),
+  /** How many date options the night has: none once its date is picked. */
+  dateOptionCount: z.number().int().nonnegative(),
   /** The caller's own reply, or null before they have replied. */
   myAttendance: replySchema.nullable(),
 })
 export type NightSummary = z.infer<typeof nightSummarySchema>
 export const nightListSchema = z.array(nightSummarySchema)
+
+/**
+ * One date option as the caller sees it (FR-DP-4): how many members said Yes and Maybe to it and marked
+ * it Best for me, as counts without names, whether it is Enough, and the caller's own answer.
+ */
+export const dateOptionViewSchema = z.object({
+  id: dateOptionIdSchema,
+  startsAt: startsAtSchema,
+  yes: z.number().int().nonnegative(),
+  maybe: z.number().int().nonnegative(),
+  best: z.number().int().nonnegative(),
+  /** Its Yes count reaches the smallest min players among the games of the members who said Yes to it. */
+  enough: z.boolean(),
+  myAnswer: replySchema.nullable(),
+  myBest: z.boolean(),
+})
+export type DateOptionView = z.infer<typeof dateOptionViewSchema>
 
 /**
  * A night as the caller sees it (S6): who is coming, its games, oldest suggestion first, and what the
@@ -99,9 +159,22 @@ export const nightDetailSchema = nightSummarySchema.extend({
   /** How many members said No. */
   declined: z.number().int().nonnegative(),
   suggestions: z.array(suggestionSchema),
-  /** The night is open and not past, so any member may suggest a game (FR-GS-1) and respond (FR-RP-5). */
+  /**
+   * The night takes responses: it is open, or finding a date with an option still to come, so any member
+   * may rank its games (FR-RP-5, FR-DP-3) and edit or withdraw their own.
+   */
+  canRespond: z.boolean(),
+  /**
+   * The caller may suggest a game (FR-GS-1): the night takes responses and, while it is finding a date,
+   * the caller has said Yes to at least one option.
+   */
   canSuggest: z.boolean(),
-  /** The organiser or a group admin, while the night is not cancelled: they may edit and cancel it. */
+  /** While the night is finding a date, its options, soonest first (FR-DP-4); otherwise none. */
+  dateOptions: z.array(dateOptionViewSchema),
+  /**
+   * The organiser or a group admin, while the night is not cancelled: they may edit and cancel it, and
+   * while it is finding a date, change its options and pick one (FR-DP-5, FR-DP-6).
+   */
   canEdit: z.boolean(),
   /**
    * A group admin: they may delete the night before it is purged and, while it takes games, withdraw
@@ -109,8 +182,8 @@ export const nightDetailSchema = nightSummarySchema.extend({
    */
   canDelete: z.boolean(),
   /**
-   * The organiser or a group admin, while the night is neither cancelled nor past: they may lock and unlock
-   * it, and plan and publish its tables (FR-TP-1).
+   * The organiser or a group admin, while the night has a date and is neither cancelled nor past: they may
+   * lock and unlock it, and plan and publish its tables (FR-TP-1, FR-DP-7).
    */
   canPlan: z.boolean(),
   /** A plan is published, so every member can see its tables (FR-TP-7). An unlocked night never has one. */

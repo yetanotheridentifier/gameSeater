@@ -1,7 +1,8 @@
 /**
  * The night endpoints (FR-GN-1 to 6): create, list, read, edit, cancel and delete a night, and the
- * location type-ahead; and the purge that deletes nights 3 months after they start. Mounted at the
- * root, so the paths here are the full paths the authorisation matrix names.
+ * location type-ahead; and the purge that deletes nights 3 months after they start. A night can be made
+ * with date options instead of a date (FR-DP-1); answering and picking them is in datePolls.ts. Mounted
+ * at the root, so the paths here are the full paths the authorisation matrix names.
  *
  * A night is guarded by its group: anyone who is not a current member gets 404 for its path, whether
  * or not the night exists.
@@ -10,12 +11,15 @@ import {
   API_LIMITS,
   certainlyPastBefore,
   createNightBodySchema,
+  dateOptionTallies,
+  everyOptionPassed,
   nightIdSchema,
   nightIsPast,
   nightListQuerySchema,
   purgeCutoff,
   typeAheadQuerySchema,
   updateNightBodySchema,
+  type CreateNightBody,
   type NightDetail,
   type NightSummary,
   type Reply,
@@ -29,9 +33,10 @@ import { CURRENT_REPLIES, publishedPlan } from './publishedPlan.ts'
 
 /**
  * A night as one member sees it, whether they manage it, as its organiser or an admin of its group, and
- * when it last changed. Its games and plan were read after that.
+ * when it last changed. Its games and plan were read after that. `takesGames`: the night is open, or
+ * finding a date with an option to come, so a suggester may still edit or withdraw their game.
  */
-type SeenNight = { night: NightDetail; manages: boolean; updatedAt: string }
+type SeenNight = { night: NightDetail; manages: boolean; updatedAt: string; takesGames: boolean }
 export type NightsEnv = { Bindings: Env; Variables: MemberVariables & SeenNight }
 
 export const nights = new Hono<NightsEnv>()
@@ -40,15 +45,16 @@ type SummaryRow = {
   id: string
   group_id: string
   group_name: string
-  starts_at_utc: string
-  location: string
+  starts_at_utc: string | null
+  location: string | null
   status: NightSummary['status']
+  option_count: number
   my_attendance: Reply | null
 }
 
 /** Goes with `OWN_REPLY`, which gives the viewer's own reply. */
-const SUMMARY_COLUMNS =
-  'n.id, n.group_id, g.name AS group_name, n.starts_at_utc, n.location, n.status, own.attendance AS my_attendance'
+const SUMMARY_COLUMNS = `n.id, n.group_id, g.name AS group_name, n.starts_at_utc, n.location, n.status,
+  (SELECT COUNT(*) FROM date_options o WHERE o.night_id = n.id) AS option_count, own.attendance AS my_attendance`
 const OWN_REPLY = 'LEFT JOIN responses own ON own.night_id = n.id AND own.player_id = m.player_id'
 
 const summary = (row: SummaryRow): NightSummary => ({
@@ -58,8 +64,19 @@ const summary = (row: SummaryRow): NightSummary => ({
   startsAt: row.starts_at_utc,
   location: row.location,
   status: row.status,
+  dateOptionCount: row.option_count,
   myAttendance: row.my_attendance,
 })
+
+/**
+ * Replies (`r`, through `CURRENT_REPLIES`) whose ranking counts: a Yes or Maybe, or, while the night is
+ * finding a date, a ranking from a member with a Yes or Maybe on some option (FR-DP-3).
+ */
+export const RANKING_COUNTS = `(r.attendance IN ('yes', 'maybe') OR (r.attendance IS NULL AND n.status = 'finding_date'
+  AND EXISTS (SELECT 1 FROM date_answers a WHERE a.night_id = r.night_id AND a.player_id = r.player_id AND a.answer <> 'no')))`
+
+type OptionRow = { id: string; starts_at_utc: string }
+type AnswerRow = { option_id: string; player_id: string; answer: Reply; best: number }
 
 type SuggestionRow = {
   id: string
@@ -91,7 +108,7 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
     .bind(playerId, nightId)
     .first<SummaryRow & { tz: string; organiser_id: string; updated_at: string; role: Role }>()
   if (!row) return undefined
-  const [gameRows, replyRows] = await db.batch([
+  const [gameRows, replyRows, optionRows, answerRows] = await db.batch([
     db
       .prepare(
         `SELECT s.id, s.name, s.preferred_players, s.min_players, s.max_players, s.suggested_by,
@@ -101,7 +118,7 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
            SELECT f.suggestion_id, COUNT(*) AS ranked_by, SUM(f.can_teach AND r.attendance = 'yes') AS teachers
            FROM ${CURRENT_REPLIES}
            JOIN preferences f ON f.night_id = r.night_id AND f.player_id = r.player_id
-           WHERE r.night_id = ?1 AND r.attendance <> 'no' GROUP BY f.suggestion_id
+           WHERE r.night_id = ?1 AND ${RANKING_COUNTS} GROUP BY f.suggestion_id
          ) c ON c.suggestion_id = s.id
          WHERE s.night_id = ?1 AND s.withdrawn_at IS NULL ORDER BY s.created_at, s.id`,
       )
@@ -112,18 +129,49 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
          WHERE r.night_id = ? ORDER BY m.joined_at, r.player_id`,
       )
       .bind(nightId),
+    db.prepare('SELECT id, starts_at_utc FROM date_options WHERE night_id = ? ORDER BY starts_at_utc').bind(nightId),
+    db
+      .prepare(
+        `SELECT a.option_id, a.player_id, a.answer, a.best FROM date_answers a
+         JOIN nights n ON n.id = a.night_id
+         JOIN memberships m ON m.group_id = n.group_id AND m.player_id = a.player_id AND m.removed_at IS NULL
+         WHERE a.night_id = ?`,
+      )
+      .bind(nightId),
   ])
   const games = (gameRows?.results ?? []) as SuggestionRow[]
   const replies = (replyRows?.results ?? []) as ReplyRow[]
+  const options = (optionRows?.results ?? []) as OptionRow[]
+  const answers = ((answerRows?.results ?? []) as AnswerRow[]).map(answer => ({
+    optionId: answer.option_id,
+    playerId: answer.player_id,
+    answer: answer.answer,
+    best: answer.best === 1,
+  }))
   const coming = (attendance: 'yes' | 'maybe') =>
     replies
       .filter(reply => reply.attendance === attendance)
       .map(reply => ({ displayName: reply.display_name, attendance }))
   const isAdmin = row.role === 'admin'
   const manages = isAdmin || row.organiser_id === playerId
-  const past = nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, new Date())
-  const canSuggest = row.status === 'open' && !past
+  const at = new Date()
+  const past =
+    row.starts_at_utc === null
+      ? everyOptionPassed(options.map(option => option.starts_at_utc), at)
+      : nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, at)
+  const findingDate = row.status === 'finding_date'
+  const takesGames = (row.status === 'open' || findingDate) && !past
+  // While the date is open, ranking needs a Yes or Maybe on some option, and suggesting a Yes (FR-DP-3).
+  const mine = answers.filter(answer => answer.playerId === playerId)
+  const canRespond = takesGames && (!findingDate || mine.some(answer => answer.answer !== 'no'))
+  const canSuggest = takesGames && (!findingDate || mine.some(answer => answer.answer === 'yes'))
   const tables = row.status === 'locked' ? await publishedPlan(db, nightId, playerId) : null
+  const tallyGames = games.map(game => ({
+    suggestedBy: game.suggested_by,
+    preferredPlayers: game.preferred_players,
+    minPlayers: game.min_players,
+    maxPlayers: game.max_players,
+  }))
   const night: NightDetail = {
     ...summary(row),
     attendees: [...coming('yes'), ...coming('maybe')],
@@ -134,18 +182,27 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
       preferredPlayers: game.preferred_players,
       minPlayers: game.min_players,
       maxPlayers: game.max_players,
-      canEdit: canSuggest && game.suggested_by === playerId,
+      canEdit: takesGames && game.suggested_by === playerId,
       rankedBy: game.ranked_by,
       teachers: game.teachers,
     })),
+    canRespond,
     canSuggest,
+    dateOptions: findingDate
+      ? dateOptionTallies(
+          options.map(option => ({ id: option.id, startsAt: option.starts_at_utc })),
+          answers,
+          tallyGames,
+          playerId,
+        )
+      : [],
     canEdit: manages && row.status !== 'cancelled',
     canDelete: isAdmin,
-    canPlan: manages && row.status !== 'cancelled' && !past,
+    canPlan: manages && (row.status === 'open' || row.status === 'locked') && !past,
     tablesPublished: tables !== null,
     yourTable: tables?.find(({ yours }) => yours) ?? null,
   }
-  return { night, manages, updatedAt: row.updated_at }
+  return { night, manages, updatedAt: row.updated_at, takesGames }
 }
 
 /** Answers with the night as it now stands, or 404 if it has just gone. */
@@ -162,36 +219,50 @@ export const invalidQuery = (c: Context) => c.json({ error: 'invalid-query' }, 4
  * The caller's nights across their groups (S5): upcoming, soonest first, or past, latest first. When a
  * night becomes past depends on midnight in its own zone, which SQLite cannot work out, so the query
  * narrows by start time and `nightIsPast` settles the nights that started in the last two days.
+ *
+ * A night with no date (FR-DP-8) is upcoming while an option is still to come, placed by the soonest of
+ * those, and past once every option has started, placed by its latest.
  */
 nights.get('/nights', requirePlayer, async c => {
   const which = nightListQuerySchema.safeParse(c.req.query())
   if (!which.success) return invalidQuery(c)
   const at = new Date()
   const past = which.data === 'past'
-  const when = past
-    ? 'n.starts_at_utc < ? ORDER BY n.starts_at_utc DESC'
-    : 'n.starts_at_utc >= ? ORDER BY n.starts_at_utc'
   const { results } = await c.env.DB.prepare(
-    `SELECT ${SUMMARY_COLUMNS}, n.tz FROM memberships m
+    `SELECT ${SUMMARY_COLUMNS}, n.tz,
+       (SELECT MIN(o.starts_at_utc) FROM date_options o WHERE o.night_id = n.id AND o.starts_at_utc > ?3) AS next_option,
+       (SELECT MAX(o.starts_at_utc) FROM date_options o WHERE o.night_id = n.id) AS last_option
+     FROM memberships m
      JOIN groups g ON g.id = m.group_id JOIN nights n ON n.group_id = m.group_id
      ${OWN_REPLY}
-     WHERE m.player_id = ? AND m.removed_at IS NULL AND ${when}, n.id`,
+     WHERE m.player_id = ?1 AND m.removed_at IS NULL
+       AND (n.starts_at_utc IS NULL OR ${past ? 'n.starts_at_utc < ?3' : 'n.starts_at_utc >= ?2'})`,
   )
-    .bind(c.var.player.id, past ? at.toISOString() : certainlyPastBefore(at))
-    .all<SummaryRow & { tz: string }>()
-  const listed = results.filter(row => nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, at) === past)
-  return c.json(listed.map(summary) satisfies NightSummary[])
+    .bind(c.var.player.id, certainlyPastBefore(at), at.toISOString())
+    .all<SummaryRow & { tz: string; next_option: string | null; last_option: string | null }>()
+  const placed = results.flatMap(row => {
+    const isPast =
+      row.starts_at_utc === null
+        ? row.next_option === null
+        : nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, at)
+    const when = row.starts_at_utc ?? (isPast ? row.last_option : row.next_option) ?? ''
+    return isPast === past ? [{ row, when }] : []
+  })
+  placed.sort((a, b) => (past ? b.when.localeCompare(a.when) : a.when.localeCompare(b.when)) || a.row.id.localeCompare(b.row.id))
+  return c.json(placed.map(({ row }) => summary(row)) satisfies NightSummary[])
 })
 
 /**
- * Creates a night in the group (FR-GN-1); the caller becomes its organiser. A retry by the same
- * player for the same night answers 200 with the night as it stands.
+ * Creates a night in the group (FR-GN-1), or one finding a date with its options (FR-DP-1); the caller
+ * becomes its organiser. A retry by the same player for the same night answers 200 with the night as it
+ * stands.
  */
 nights.post('/groups/:groupId/nights', requirePlayer, requireMember, async c => {
   const body = await parseBody(c, createNightBodySchema)
   if (!body.ok) return body.response
-  const { id, startsAt, timeZone, location } = body.data
   const at = now()
+  if ('dateOptions' in body.data) return createFindingDate(c, body.data, at)
+  const { id, startsAt, timeZone, location } = body.data
   if (startsAt <= at) return c.json({ error: 'starts-in-past' }, 400)
 
   const inserted = await c.env.DB.prepare(
@@ -201,12 +272,57 @@ nights.post('/groups/:groupId/nights', requirePlayer, requireMember, async c => 
     .bind(id, c.var.groupId, c.var.player.id, startsAt, timeZone, location, at, at)
     .run()
   if (inserted.meta.changes === 1) return answerNight(c, id, 201)
+  return answerRetry(c, id)
+})
 
+/** A night that was not inserted: the caller's own retry, or another night's ID. */
+async function answerRetry(c: Context<NightsEnv>, id: string) {
   const own = await c.env.DB.prepare('SELECT 1 FROM nights WHERE id = ? AND group_id = ? AND organiser_id = ?')
     .bind(id, c.var.groupId, c.var.player.id)
     .first()
   return own ? answerNight(c, id) : c.json({ error: 'id-taken' }, 409)
-})
+}
+
+/**
+ * Creates a night finding a date and its options, in one transaction: the options go in only with the
+ * night this request inserted, so a retry adds nothing.
+ */
+async function createFindingDate(
+  c: Context<NightsEnv>,
+  { id, timeZone, location, dateOptions }: Extract<CreateNightBody, { dateOptions: unknown }>,
+  at: string,
+) {
+  if (dateOptions.some(option => option.startsAt <= at)) return c.json({ error: 'starts-in-past' }, 400)
+  const db = c.env.DB
+  const options = JSON.stringify(dateOptions)
+  const elsewhere = await db
+    .prepare(
+      `SELECT 1 FROM date_options WHERE night_id <> ?1
+         AND id IN (SELECT json_extract(value, '$.id') FROM json_each(?2))`,
+    )
+    .bind(id, options)
+    .first()
+  if (elsewhere) return c.json({ error: 'id-taken' }, 409)
+
+  const [inserted] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO nights (id, group_id, organiser_id, starts_at_utc, tz, location, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, NULL, ?4, ?5, 'finding_date', ?6, ?6) ON CONFLICT (id) DO NOTHING`,
+      )
+      .bind(id, c.var.groupId, c.var.player.id, timeZone, location ?? null, at),
+    db
+      .prepare(
+        `INSERT INTO date_options (id, night_id, starts_at_utc, created_at)
+         SELECT json_extract(value, '$.id'), ?1, json_extract(value, '$.startsAt'), ?2 FROM json_each(?3)
+         WHERE EXISTS (SELECT 1 FROM nights WHERE id = ?1 AND organiser_id = ?4 AND created_at = ?2)
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(id, at, options, c.var.player.id),
+  ])
+  if (inserted?.meta.changes === 1) return answerNight(c, id, 201)
+  return answerRetry(c, id)
+}
 
 /**
  * Locations of the group's own nights that start with `q`, most recent night first, at most 10
@@ -235,6 +351,7 @@ export const requireNight: MiddlewareHandler<NightsEnv> = async (c, next) => {
   c.set('night', seen.night)
   c.set('manages', seen.manages)
   c.set('updatedAt', seen.updatedAt)
+  c.set('takesGames', seen.takesGames)
   await next()
 }
 
@@ -260,10 +377,20 @@ nights.patch('/nights/:nightId', requirePlayer, requireNight, async c => {
     return answerNight(c, night.id)
   }
   if ('locked' in change) return setLocked(c, change.locked, at)
+  if (!('startsAt' in change)) {
+    const placed = await c.env.DB.prepare(
+      "UPDATE nights SET location = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'",
+    )
+      .bind(change.location, at, night.id)
+      .run()
+    return placed.meta.changes === 1 ? answerNight(c, night.id) : c.json({ error: 'cancelled' }, 409)
+  }
+  // A night finding a date gets its start only by a pick (FR-DP-6).
+  if (night.status === 'finding_date') return c.json({ error: 'finding-date' }, 409)
   // An unchanged start may have passed: the place can still be corrected during the night.
   if (change.startsAt !== night.startsAt && change.startsAt <= at) return c.json({ error: 'starts-in-past' }, 400)
   const updated = await c.env.DB.prepare(
-    "UPDATE nights SET starts_at_utc = ?, location = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'",
+    "UPDATE nights SET starts_at_utc = ?, location = ?, updated_at = ? WHERE id = ? AND status IN ('open', 'locked')",
   )
     .bind(change.startsAt, change.location, at, night.id)
     .run()
@@ -309,8 +436,15 @@ nights.delete('/nights/:nightId', requirePlayer, requireNight, async c => {
 
 /**
  * Deletes every night that started 3 calendar months or more before `at` (`purgeCutoff`), whatever
- * its status. Rows in other tables that refer to a night go with it (ON DELETE CASCADE).
+ * its status. A night with no date goes 3 months after its latest date option, or after it was made
+ * should it have none. Rows in other tables that refer to a night go with it (ON DELETE CASCADE).
  */
 export async function purgeNights(db: D1Database, at: Date): Promise<void> {
-  await db.prepare('DELETE FROM nights WHERE starts_at_utc <= ?').bind(purgeCutoff(at)).run()
+  await db
+    .prepare(
+      `DELETE FROM nights WHERE starts_at_utc <= ?1 OR (starts_at_utc IS NULL
+         AND COALESCE((SELECT MAX(o.starts_at_utc) FROM date_options o WHERE o.night_id = nights.id), created_at) <= ?1)`,
+    )
+    .bind(purgeCutoff(at))
+    .run()
 }

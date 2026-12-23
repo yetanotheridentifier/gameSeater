@@ -27,7 +27,7 @@ type Props = {
   api: Pick<NightsApi, 'listLocations'>
   onCancel: () => void
   /** Saves the night. For a new one, every attempt carries the same ID, so a retry makes no second night. */
-  onSubmit: (groupId: string, night: CreateNightBody) => Promise<void>
+  onSubmit: (groupId: string, night: Extract<CreateNightBody, { startsAt: string }>) => Promise<void>
   /** What sits at the foot of the sheet, such as Cancel night. */
   children?: ReactNode
 }
@@ -64,7 +64,7 @@ export default function NightForm({
   const [now, setNow] = useState(() => Date.now())
   const [id]= useState(() => night?.id ?? crypto.randomUUID())
   const [groupId, setGroupId] = useState(night?.groupId ?? groups?.[0]?.id ?? '')
-  const [initial] = useState(() => toInputs(night ? new Date(night.startsAt) : defaultStart()))
+  const [initial] = useState(() => toInputs(night?.startsAt ? new Date(night.startsAt) : defaultStart()))
   const [date, setDate] = useState(initial.date)
   const [time, setTime] = useState(initial.time)
   const [location, setLocation] = useState(night?.location ?? '')
@@ -75,7 +75,7 @@ export default function NightForm({
   const hintId = useId()
 
   const unmoved = date === initial.date && time === initial.time
-  const start = night && unmoved ? new Date(night.startsAt) : new Date(`${date}T${time}`)
+  const start = night?.startsAt && unmoved ? new Date(night.startsAt) : new Date(`${date}T${time}`)
   const valid = !Number.isNaN(start.getTime())
   const startsAt = valid ? start.toISOString() : ''
   // A night that has started can keep its start, so its place can still be corrected.

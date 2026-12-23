@@ -1,5 +1,4 @@
 import {
-  nightTime,
   type MyResponse as Response,
   type NightDetail as Night,
   type Reply,
@@ -15,6 +14,7 @@ import { primaryButton, sheetAction, toast } from '../ui.ts'
 import { AttendanceControl, ReplyChip } from './Attendance.tsx'
 import type { NightsApi } from './Nights.tsx'
 import Ranking, { type RankedGame } from './Ranking.tsx'
+import { nightWhen } from './nightText.ts'
 
 type Props = {
   player: StoredPlayer
@@ -140,7 +140,7 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
 
   const subtitle = (
     <p className="shrink-0 truncate px-4 pt-3 text-callout text-ink-muted">
-      {`${night.groupName} · ${nightTime(night.startsAt).date}`}
+      {`${night.groupName} · ${nightWhen(night).date}`}
     </p>
   )
   const notice = problem && (

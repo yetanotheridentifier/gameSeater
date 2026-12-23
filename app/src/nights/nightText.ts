@@ -1,4 +1,12 @@
-import { playerRange, type NightDetail, type Suggestion } from '@gameseater/core'
+import { nightTime, playerRange, type NightDetail, type NightSummary, type NightTime, type Suggestion } from '@gameseater/core'
+
+/**
+ * When a night is, as `nightTime` writes it. A night still finding a date has no start (FR-DP-8), so it
+ * reads "Find a date" with no day or time.
+ */
+export function nightWhen({ startsAt }: Pick<NightSummary, 'startsAt'>): NightTime {
+  return startsAt === null ? { weekday: '', day: '', month: '', time: '', date: 'Find a date' } : nightTime(startsAt)
+}
 
 /** How many a game takes: "3–4 players", or "2 players" when min and max are the same. */
 export function playersText(game: Suggestion): string {
