@@ -13,6 +13,13 @@ export const planCalls = () => ({
   getPlan: vi.fn<NightsApi['getPlan']>(async () => null),
 })
 
+/** The date poll calls, for the fake API of a test that is about something else. */
+export const dateCalls = () => ({
+  replaceDateOptions: vi.fn<NightsApi['replaceDateOptions']>(async () => locked()),
+  saveDateAnswers: vi.fn<NightsApi['saveDateAnswers']>(async () => locked()),
+  pickDate: vi.fn<NightsApi['pickDate']>(async () => locked()),
+})
+
 export const me = {
   id: '00000000-0000-4000-8000-000000000001',
   secret: '5eed0000000000000000000000000001',

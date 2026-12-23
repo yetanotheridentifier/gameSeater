@@ -1,7 +1,7 @@
 import type { NightDetail as Night } from '@gameseater/core'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { locked, me, night, NIGHT, planCalls, published } from '../tables/fixtures.ts'
+import { dateCalls, locked, me, night, NIGHT, planCalls, published } from '../tables/fixtures.ts'
 import NightDetail from './NightDetail.tsx'
 import type { NightsApi } from './Nights.tsx'
 
@@ -15,6 +15,7 @@ const heading = (name: string) => screen.findByRole('heading', { level: 1, name 
 async function open(shown: Night) {
   const api = {
     ...planCalls(),
+    ...dateCalls(),
     getNight: vi.fn<NightsApi['getNight']>(async () => shown),
   } as Partial<NightsApi> as NightsApi
   render(<NightDetail player={me} nightId={NIGHT} api={api} onBack={() => {}} />)

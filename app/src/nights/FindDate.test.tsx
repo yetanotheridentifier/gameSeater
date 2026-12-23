@@ -1,0 +1,487 @@
+import type { DateOptionView, MyResponse, NightDetail, NightSummary, Suggestion } from '@gameseater/core'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../api.ts'
+import { dateCalls, planCalls } from '../tables/fixtures.ts'
+import Nights, { type NightsApi } from './Nights.tsx'
+
+/** Finding a date (S5, S6, S7, S9, S18, S19): FR-DP-1 to 9. */
+
+beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn()
+  Element.prototype.setPointerCapture = vi.fn()
+})
+afterEach(cleanup)
+
+const me = {
+  id: '00000000-0000-4000-8000-000000000001',
+  secret: '5eed0000000000000000000000000001',
+  displayName: 'Jim B',
+  registered: true,
+}
+const credentials = { id: me.id, secret: me.secret }
+const THURSDAY = '00000000-0000-4000-8000-000000000101'
+const NIGHT = '00000000-0000-4000-8000-000000000201'
+const [OPT1, OPT2, OPT3] = [1, 2, 3].map(n => `00000000-0000-4000-8000-00000000040${n}`) as [string, string, string]
+const BRASS = '00000000-0000-4000-8000-000000000301'
+
+const at = (year: number, month: number, day: number, hour: number, minute = 0) =>
+  new Date(year, month - 1, day, hour, minute).toISOString()
+
+const option = (id: string, startsAt: string, overrides: Partial<DateOptionView> = {}): DateOptionView => ({
+  id,
+  startsAt,
+  yes: 0,
+  maybe: 0,
+  best: 0,
+  enough: false,
+  myAnswer: null,
+  myBest: false,
+  ...overrides,
+})
+const options = (): DateOptionView[] => [
+  option(OPT1, at(2099, 1, 8, 19), { yes: 5, maybe: 2, best: 3, enough: true, myAnswer: 'yes', myBest: true }),
+  option(OPT2, at(2099, 1, 9, 19, 30), { yes: 2, maybe: 3, best: 1, myAnswer: 'maybe' }),
+  option(OPT3, at(2099, 1, 11, 14), { yes: 3, maybe: 1, best: 2, enough: true, myAnswer: 'no' }),
+]
+const game: Suggestion = {
+  id: BRASS,
+  name: 'Brass',
+  preferredPlayers: 3,
+  minPlayers: null,
+  maxPlayers: null,
+  canEdit: false,
+  rankedBy: 0,
+  teachers: 0,
+}
+const poll = (overrides: Partial<NightDetail> = {}): NightDetail => ({
+  id: NIGHT,
+  groupId: THURSDAY,
+  groupName: 'Thursday Games',
+  startsAt: null,
+  location: 'The Dice Box',
+  status: 'finding_date',
+  dateOptionCount: 3,
+  myAttendance: null,
+  attendees: [],
+  declined: 0,
+  suggestions: [game],
+  canRespond: true,
+  canSuggest: true,
+  dateOptions: options(),
+  canEdit: false,
+  canDelete: false,
+  canPlan: false,
+  tablesPublished: false,
+  yourTable: null,
+  ...overrides,
+})
+const summary = (overrides: Partial<NightSummary> = {}): NightSummary => ({
+  id: NIGHT,
+  groupId: THURSDAY,
+  groupName: 'Thursday Games',
+  startsAt: null,
+  location: null,
+  status: 'finding_date',
+  dateOptionCount: 3,
+  myAttendance: null,
+  ...overrides,
+})
+
+function fakeApi(shown: NightDetail = poll(), mine: MyResponse = { attendance: null, ranking: [] }) {
+  const unused = async () => shown
+  return {
+    listGroups: vi.fn<NightsApi['listGroups']>(async () => [
+      { id: THURSDAY, name: 'Thursday Games', memberCount: 9, role: 'admin' },
+    ]),
+    listNights: vi.fn<NightsApi['listNights']>(async () => [summary()]),
+    getNight: vi.fn<NightsApi['getNight']>(async () => shown),
+    createNight: vi.fn<NightsApi['createNight']>(unused),
+    editNight: vi.fn<NightsApi['editNight']>(unused),
+    cancelNight: vi.fn<NightsApi['cancelNight']>(async () => poll({ status: 'cancelled' })),
+    deleteNight: vi.fn<NightsApi['deleteNight']>(async () => undefined),
+    listLocations: vi.fn<NightsApi['listLocations']>(async () => []),
+    listGameNames: vi.fn<NightsApi['listGameNames']>(async () => []),
+    suggestGame: vi.fn<NightsApi['suggestGame']>(unused),
+    editGame: vi.fn<NightsApi['editGame']>(unused),
+    withdrawGame: vi.fn<NightsApi['withdrawGame']>(unused),
+    getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => mine),
+    saveMyResponse: vi.fn<NightsApi['saveMyResponse']>(unused),
+    ...planCalls(),
+    ...dateCalls(),
+    replaceDateOptions: vi.fn<NightsApi['replaceDateOptions']>(unused),
+    saveDateAnswers: vi.fn<NightsApi['saveDateAnswers']>(unused),
+    pickDate: vi.fn<NightsApi['pickDate']>(async () => poll({ status: 'open', startsAt: at(2099, 1, 8, 19), dateOptions: [] })),
+  }
+}
+type FakeApi = ReturnType<typeof fakeApi>
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+const press = (name: string | RegExp) => fireEvent.click(button(name))
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+async function openNight(api: FakeApi, dates = 3) {
+  render(<Nights player={me} api={api} openNightId={NIGHT} />)
+  await screen.findByText(`Dates · ${dates}`)
+}
+
+describe('The night list (S5, FR-DP-8)', () => {
+  it('shows a night finding a date by its number of dates, with no reply chip, and one that passed as No date picked', async () => {
+    const api = fakeApi()
+    api.listNights.mockImplementation(async (_credentials, which) =>
+      which === 'past' ? [summary({ dateOptionCount: 2 })] : [summary()],
+    )
+    render(<Nights player={me} api={api} />)
+    const row = (await screen.findAllByRole('button', { name: /Thursday Games/ }))[0]!
+    expect(row.textContent).toBe('3 datesThursday GamesFind a date')
+    fireEvent.click(button('Past'))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Thursday Games/ }).textContent).toContain('No date picked'))
+  })
+})
+
+describe('A night finding a date (S6)', () => {
+  it('shows the dates with counts, Enough and my own answer in place of the date and attendance', async () => {
+    await openNight(fakeApi())
+    expect(screen.getByText('Find a date')).toBeTruthy()
+    expect(screen.getByText('The Dice Box')).toBeTruthy()
+    const dates = within(screen.getByRole('list', { name: 'Dates' })).getAllByRole('listitem')
+    expect(dates.map(item => item.textContent)).toEqual([
+      'Thu 8 Jan · 19:005 yes · 2 maybe · 3 bestEnough',
+      'Fri 9 Jan · 19:302 yes · 3 maybe · 1 best',
+      'Sun 11 Jan · 14:003 yes · 1 maybe · 2 bestEnough',
+    ])
+    expect(within(dates[0]!).getByRole('img', { name: 'You: Yes' })).toBeTruthy()
+    expect(within(dates[0]!).getByRole('img', { name: 'Best for me' })).toBeTruthy()
+    expect(within(dates[1]!).getByRole('img', { name: 'You: Maybe' })).toBeTruthy()
+    expect(within(dates[2]!).getByRole('img', { name: 'You: No' })).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Your attendance' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Plan tables' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Pick' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^My response/ })).toBeNull()
+  })
+
+  it('opens Your dates from the action bar, and Rank games only once there is a Yes or Maybe', async () => {
+    await openNight(fakeApi())
+    expect(button('Your dates')).toBeTruthy()
+    expect(button(/^Rank games/)).toBeTruthy()
+    cleanup()
+    const noneYet = poll({ dateOptions: options().map(o => ({ ...o, myAnswer: null, myBest: false })), canSuggest: false })
+    await openNight(fakeApi(noneYet))
+    expect(screen.queryByRole('button', { name: /^Rank games/ })).toBeNull()
+    expect(screen.getByText('Answer Yes to a date to suggest a game.')).toBeTruthy()
+  })
+
+  it('offers no Your dates once every date has passed', async () => {
+    const over = poll({ canRespond: false, canSuggest: false })
+    await openNight(fakeApi(over))
+    expect(screen.queryByRole('button', { name: 'Your dates' })).toBeNull()
+  })
+
+  it('shares like any night', async () => {
+    const share = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { ...navigator, share })
+    await openNight(fakeApi())
+    press('Share night')
+    await waitFor(() => expect(share).toHaveBeenCalled())
+    const [data] = share.mock.calls[0] as unknown as [{ title: string; url: string }]
+    expect(data.title).toBe('Thursday Games')
+    expect(data.url).toContain(`/n/${NIGHT}`)
+    vi.unstubAllGlobals()
+  })
+
+  it('says a cancelled night had no date picked', async () => {
+    render(<Nights player={me} api={fakeApi(poll({ status: 'cancelled', canEdit: false }))} openNightId={NIGHT} />)
+    expect(await screen.findByRole('heading', { name: 'This night is cancelled' })).toBeTruthy()
+    expect(screen.queryByText(/null|undefined/)).toBeNull()
+    expect(screen.getByText('Find a date · The Dice Box')).toBeTruthy()
+  })
+})
+
+describe('Your dates (S18, FR-DP-2)', () => {
+  async function open(api = fakeApi()) {
+    await openNight(api)
+    press('Your dates')
+    await screen.findByRole('heading', { level: 1, name: 'Your dates' })
+    return api
+  }
+  const group = (name: string) => screen.getByRole('group', { name })
+  const pressed = (name: string) =>
+    ['Yes', 'Maybe', 'No'].filter(
+      reply => within(group(name)).getByRole('button', { name: reply }).getAttribute('aria-pressed') === 'true',
+    )
+
+  it('starts from my answers and saves all of them, with the one Best for me', async () => {
+    const api = await open()
+    expect(pressed('Thu 8 Jan, 19:00')).toEqual(['Yes'])
+    expect(pressed('Fri 9 Jan, 19:30')).toEqual(['Maybe'])
+    expect(pressed('Sun 11 Jan, 14:00')).toEqual(['No'])
+    expect(within(group('Thu 8 Jan, 19:00')).getByRole('button', { name: 'Best for me' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(within(group('Fri 9 Jan, 19:30')).getByRole('button', { name: 'Yes' }))
+    fireEvent.click(within(group('Fri 9 Jan, 19:30')).getByRole('button', { name: 'Best for me' }))
+    // Only one is Best for me: marking this one moved it off the first.
+    expect(within(group('Thu 8 Jan, 19:00')).getByRole('button', { name: 'Best for me' }).getAttribute('aria-pressed')).toBe('false')
+    press('Save')
+    await waitFor(() =>
+      expect(api.saveDateAnswers).toHaveBeenCalledWith(credentials, NIGHT, {
+        answers: [
+          { optionId: OPT1, answer: 'yes' },
+          { optionId: OPT2, answer: 'yes' },
+          { optionId: OPT3, answer: 'no' },
+        ],
+        best: OPT2,
+      }),
+    )
+    expect(await screen.findByText('Dates · 3')).toBeTruthy()
+  })
+
+  it('offers Best for me only on a Yes or Maybe, and drops it when the answer becomes No', async () => {
+    const api = await open()
+    expect(within(group('Sun 11 Jan, 14:00')).queryByRole('button', { name: 'Best for me' })).toBeNull()
+    fireEvent.click(within(group('Thu 8 Jan, 19:00')).getByRole('button', { name: 'No' }))
+    expect(within(group('Thu 8 Jan, 19:00')).queryByRole('button', { name: 'Best for me' })).toBeNull()
+    press('Save')
+    await waitFor(() => expect(api.saveDateAnswers).toHaveBeenCalled())
+    expect(api.saveDateAnswers.mock.calls[0]![2].best).toBeNull()
+  })
+
+  it('leaves an unanswered date out of what it saves', async () => {
+    const api = fakeApi(poll({ dateOptions: options().map(o => ({ ...o, myAnswer: null, myBest: false })) }))
+    await open(api)
+    expect(button('Save').disabled).toBe(true)
+    fireEvent.click(within(group('Sun 11 Jan, 14:00')).getByRole('button', { name: 'Maybe' }))
+    press('Save')
+    await waitFor(() =>
+      expect(api.saveDateAnswers).toHaveBeenCalledWith(credentials, NIGHT, {
+        answers: [{ optionId: OPT3, answer: 'maybe' }],
+        best: null,
+      }),
+    )
+  })
+
+  it('keeps the answers when saving fails, and says so', async () => {
+    const api = fakeApi()
+    api.saveDateAnswers.mockRejectedValueOnce(new ApiError(500))
+    await open(api)
+    fireEvent.click(within(group('Fri 9 Jan, 19:30')).getByRole('button', { name: 'No' }))
+    press('Save')
+    expect(await screen.findByText("Couldn't save. Your changes are still here.")).toBeTruthy()
+    expect(pressed('Fri 9 Jan, 19:30')).toEqual(['No'])
+  })
+})
+
+describe('Pick this date (S19, FR-DP-6)', () => {
+  const managing = (overrides: Partial<NightDetail> = {}) => poll({ canEdit: true, ...overrides })
+
+  it('offers Pick on each date to the organiser, and picks it, keeping the location it has', async () => {
+    const api = fakeApi(managing())
+    await openNight(api)
+    expect(screen.getAllByRole('button', { name: /^Pick / })).toHaveLength(3)
+    expect(screen.queryByRole('button', { name: 'Plan tables' })).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: /^Pick / })[0]!)
+    const sheet = screen.getByRole('dialog', { name: 'Pick this date' })
+    expect(within(sheet).getByText('Thu 8 Jan')).toBeTruthy()
+    expect(within(sheet).getByText('19:00')).toBeTruthy()
+    expect(within(sheet).getByText('5 yes · 2 maybe')).toBeTruthy()
+    expect((screen.getByLabelText('Location') as HTMLInputElement).value).toBe('The Dice Box')
+    expect(screen.getByText(/becomes their reply/)).toBeTruthy()
+    api.getNight.mockResolvedValue(poll({ status: 'open', startsAt: at(2099, 1, 8, 19), dateOptions: [], canEdit: true }))
+    press('Pick')
+    await waitFor(() => expect(api.pickDate).toHaveBeenCalledWith(credentials, NIGHT, { optionId: OPT1 }))
+    expect(await screen.findByText('Thu 8 Jan · 19:00')).toBeTruthy()
+    expect(screen.queryByText('Dates · 3')).toBeNull()
+  })
+
+  it('asks for a location when the night has none, and sends it', async () => {
+    const api = fakeApi(managing({ location: null }))
+    await openNight(api)
+    fireEvent.click(screen.getAllByRole('button', { name: /^Pick / })[1]!)
+    expect(button('Pick').disabled).toBe(true)
+    expect(screen.getByText("Needed to pick the date. Don't enter a home address.")).toBeTruthy()
+    type('Location', ' The Dice Box ')
+    press('Pick')
+    await waitFor(() =>
+      expect(api.pickDate).toHaveBeenCalledWith(credentials, NIGHT, { optionId: OPT2, location: 'The Dice Box' }),
+    )
+  })
+
+  it('sends a changed location, and keeps the sheet open when the pick fails', async () => {
+    const api = fakeApi(managing())
+    api.pickDate.mockRejectedValueOnce(new ApiError(500))
+    await openNight(api)
+    fireEvent.click(screen.getAllByRole('button', { name: /^Pick / })[2]!)
+    type('Location', "Jim's")
+    press('Pick')
+    expect(await screen.findByText("Couldn't save. Your changes are still here.")).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Pick this date' })).toBeTruthy()
+    press('Pick')
+    await waitFor(() => expect(api.pickDate).toHaveBeenCalledTimes(2))
+    expect(api.pickDate).toHaveBeenLastCalledWith(credentials, NIGHT, { optionId: OPT3, location: "Jim's" })
+  })
+
+  it('offers no Pick on a date that has passed', async () => {
+    const stale = options()
+    stale[0] = { ...stale[0]!, startsAt: at(2020, 1, 8, 19) }
+    await openNight(fakeApi(managing({ dateOptions: stale })))
+    expect(screen.getAllByRole('button', { name: /^Pick / })).toHaveLength(2)
+  })
+})
+
+describe('New night, Find a date (S7, FR-DP-1)', () => {
+  async function openForm(api = fakeApi()) {
+    render(<Nights player={me} api={api} />)
+    await screen.findByRole('list')
+    press('New night')
+    return api
+  }
+  const addDate = (date: string, time: string) => {
+    press('Add date')
+    type('Date', date)
+    type('Start', time)
+    press('Add')
+  }
+
+  it('switches between Set a date and Find a date', async () => {
+    await openForm()
+    expect(screen.getByRole('radio', { name: 'Set a date', checked: true })).toBeTruthy()
+    expect(screen.queryByText(/^Dates · /)).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Find a date' }))
+    expect(screen.getByText('Dates · 0')).toBeTruthy()
+    expect(screen.getByText("Optional until the date is picked. Don't enter a home address.")).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'Set a date' }))
+    expect(screen.getByLabelText('Start')).toBeTruthy()
+  })
+
+  it('creates a night with 2 to 8 dates, soonest first, and a location only if given', async () => {
+    const api = await openForm()
+    fireEvent.click(screen.getByRole('radio', { name: 'Find a date' }))
+    expect(button('Create').disabled).toBe(true)
+    addDate('2099-01-09', '19:30')
+    expect(button('Create').disabled).toBe(true)
+    addDate('2099-01-08', '19:00')
+    expect(screen.getByText('Dates · 2')).toBeTruthy()
+    const rows = screen.getAllByRole('button', { name: /^Remove / })
+    expect(rows.map(row => row.getAttribute('aria-label'))).toEqual(['Remove Thu 8 Jan, 19:00', 'Remove Fri 9 Jan, 19:30'])
+    expect(button('Create').disabled).toBe(false)
+    press('Create')
+    await waitFor(() => expect(api.createNight).toHaveBeenCalled())
+    expect(api.createNight).toHaveBeenCalledWith(credentials, THURSDAY, {
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      dateOptions: [
+        { id: expect.stringMatching(/^[0-9a-f-]{36}$/), startsAt: new Date(2099, 0, 8, 19).toISOString() },
+        { id: expect.stringMatching(/^[0-9a-f-]{36}$/), startsAt: new Date(2099, 0, 9, 19, 30).toISOString() },
+      ],
+    })
+  })
+
+  it('sends the location when one is typed', async () => {
+    const api = await openForm()
+    fireEvent.click(screen.getByRole('radio', { name: 'Find a date' }))
+    addDate('2099-01-08', '19:00')
+    addDate('2099-01-09', '19:00')
+    type('Location', ' The Dice Box ')
+    press('Create')
+    await waitFor(() => expect(api.createNight).toHaveBeenCalled())
+    expect(api.createNight.mock.calls[0]![2]).toMatchObject({ location: 'The Dice Box' })
+  })
+
+  it('removes a date, refuses one that has passed or is already there, and stops at 8', async () => {
+    await openForm()
+    fireEvent.click(screen.getByRole('radio', { name: 'Find a date' }))
+    addDate('2099-01-08', '19:00')
+    press('Add date')
+    type('Date', '2099-01-08')
+    type('Start', '19:00')
+    expect(screen.getByText('That date is already in the list.')).toBeTruthy()
+    expect(button('Add').disabled).toBe(true)
+    type('Date', '2020-01-08')
+    expect(screen.getByText('Choose a time that is still to come.')).toBeTruthy()
+    expect(button('Add').disabled).toBe(true)
+    press('Cancel date')
+    for (let day = 9; day <= 15; day++) addDate(`2099-01-${String(day).padStart(2, '0')}`, '19:00')
+    expect(screen.getByText('Dates · 8')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add date' })).toBeNull()
+    press('Remove Thu 8 Jan, 19:00')
+    expect(screen.getByText('Dates · 7')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add date' })).toBeTruthy()
+  })
+})
+
+describe('Edit night while finding a date (S7, FR-DP-5)', () => {
+  async function openEdit(api: FakeApi, dates = 3) {
+    await openNight(api, dates)
+    press('Edit night')
+    return screen.getByRole('dialog', { name: 'Edit night' })
+  }
+  const managing = (overrides: Partial<NightDetail> = {}) => poll({ canEdit: true, ...overrides })
+
+  it('lists the dates with no Set a date switch, and Cancel night as usual', async () => {
+    await openEdit(fakeApi(managing()))
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(3)
+    expect(button('Save').disabled).toBe(true)
+    expect(button('Cancel night')).toBeTruthy()
+  })
+
+  it('sends the whole list, keeping the IDs of the dates that stay', async () => {
+    const api = fakeApi(managing())
+    await openEdit(api)
+    press('Remove Fri 9 Jan, 19:30')
+    press('Add date')
+    type('Date', '2099-01-12')
+    type('Start', '18:00')
+    press('Add')
+    press('Save')
+    await waitFor(() => expect(api.replaceDateOptions).toHaveBeenCalled())
+    expect(api.replaceDateOptions).toHaveBeenCalledWith(credentials, NIGHT, [
+      { id: OPT1, startsAt: at(2099, 1, 8, 19) },
+      { id: OPT3, startsAt: at(2099, 1, 11, 14) },
+      { id: expect.stringMatching(/^[0-9a-f-]{36}$/), startsAt: at(2099, 1, 12, 18) },
+    ])
+    expect(api.editNight).not.toHaveBeenCalled()
+  })
+
+  it('sends only the location when only it changed', async () => {
+    const api = fakeApi(managing({ location: null }))
+    await openEdit(api)
+    type('Location', "Jim's")
+    press('Save')
+    await waitFor(() => expect(api.editNight).toHaveBeenCalledWith(credentials, NIGHT, { location: "Jim's" }))
+    expect(api.replaceDateOptions).not.toHaveBeenCalled()
+  })
+
+  it('cannot go below 2 dates', async () => {
+    await openEdit(fakeApi(managing({ dateOptions: options().slice(0, 2) })), 2)
+    press('Remove Fri 9 Jan, 19:30')
+    expect(button('Save').disabled).toBe(true)
+  })
+})
+
+describe('My response while finding a date (S9, FR-DP-3)', () => {
+  const mine = (...ids: string[]): MyResponse => ({
+    attendance: null,
+    ranking: ids.map((gameId, i) => ({ gameId, rank: i + 1, canTeach: false })),
+  })
+
+  it('has no attendance control, and saves the ranking alone', async () => {
+    const api = fakeApi(poll(), mine())
+    await openNight(api)
+    press(/^Rank games/)
+    await screen.findByRole('heading', { level: 1, name: 'My response' })
+    expect(screen.queryByRole('group', { name: 'Your attendance' })).toBeNull()
+    press('Rank Brass')
+    press('Save')
+    await waitFor(() =>
+      expect(api.saveMyResponse).toHaveBeenCalledWith(credentials, NIGHT, {
+        ranking: [{ gameId: BRASS, rank: 1, canTeach: false }],
+      }),
+    )
+  })
+
+  it('tells someone with no Yes or Maybe that they cannot rank yet', async () => {
+    const noneYet = poll({ dateOptions: options().map(o => ({ ...o, myAnswer: 'no' as const, myBest: false })) })
+    const api = fakeApi(noneYet, mine())
+    await openNight(api)
+    expect(screen.queryByRole('button', { name: /^Rank games/ })).toBeNull()
+  })
+})

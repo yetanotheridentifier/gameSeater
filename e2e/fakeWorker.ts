@@ -29,8 +29,9 @@ export const player = {
 export const GROUP_ID = '00000000-0000-4000-8000-000000000101'
 export const NIGHT_ID = '00000000-0000-4000-8000-000000000201'
 
+type Answer = 'yes' | 'maybe' | 'no'
 type SavedResponse = {
-  attendance: 'yes' | 'maybe' | 'no' | null
+  attendance: Answer | null
   ranking: { gameId: string; rank: number; canTeach: boolean }[]
 }
 
@@ -63,17 +64,20 @@ export async function fakeWorker(
   const games = new Map<string, Record<string, unknown>>()
   let response: SavedResponse = { attendance: null, ranking: [] }
   let manages = true
+  /** The date options of the night finding a date, and the player's own answers to them. */
+  let options: { id: string; startsAt: string }[] = []
+  let answers = new Map<string, Answer>()
+  let best: string | null = null
   let plan: { tables: PlanTable[]; published: PlanTable[] | null } | null = null
 
-  const addNight = (id: string, startsAt: string, location: string) =>
+  const addNight = (id: string, startsAt: string | null, location: string | null) =>
     nights.set(id, {
       id,
       startsAt,
       location,
       groupId: GROUP_ID,
       groupName: 'Thursday Games',
-      status: 'open',
-      dateOptionCount: 0,
+      status: startsAt === null ? 'finding_date' : 'open',
     })
   if (names.length > 0) addNight(NIGHT_ID, '2099-01-08T19:00:00.000Z', 'The Dice Box')
   names.forEach((name, i) => {
@@ -101,10 +105,27 @@ export async function fakeWorker(
     }) ?? null
 
   const plannedReply = replies.find(({ playerId }) => playerId === player.id)?.attendance ?? null
-  const summary = (id: string) => ({ ...nights.get(id), myAttendance: response.attendance ?? plannedReply })
+  const summary = (id: string) => ({
+    ...nights.get(id),
+    dateOptionCount: options.length,
+    myAttendance: response.attendance ?? plannedReply,
+  })
+  /** What the member sees of each date: counts from the player's own answers alone. */
+  const dateOptions = () =>
+    options.map(({ id, startsAt }) => ({
+      id,
+      startsAt,
+      yes: answers.get(id) === 'yes' ? 1 : 0,
+      maybe: answers.get(id) === 'maybe' ? 1 : 0,
+      best: best === id ? 1 : 0,
+      enough: false,
+      myAnswer: answers.get(id) ?? null,
+      myBest: best === id,
+    }))
   const detail = (id: string) => {
     const { status } = nights.get(id)!
-    const open = status === 'open'
+    const finding = status === 'finding_date'
+    const open = status === 'open' || finding
     const { attendance, ranking } = response
     const coming = attendance === 'yes' || attendance === 'maybe'
     return {
@@ -121,10 +142,10 @@ export async function fakeWorker(
             : [],
       declined: attendance === 'no' ? 1 : 0,
       canRespond: open,
-      canSuggest: open && attendance === 'yes',
-      dateOptions: [],
+      canSuggest: finding ? [...answers.values()].includes('yes') : open && attendance === 'yes',
+      dateOptions: dateOptions(),
       canEdit: manages && status !== 'cancelled',
-      canPlan: manages && status !== 'cancelled',
+      canPlan: manages && !finding && status !== 'cancelled',
       tablesPublished: plan?.published != null,
       yourTable: seenTables()?.find(({ yours }) => yours) ?? null,
       canDelete: true,
@@ -148,9 +169,15 @@ export async function fakeWorker(
       return route.fulfill(json(200, ['Café International', ...Array.from({ length: 9 }, (_, i) => `Cafe ${i + 1}`)]))
     }
     if (pathname === `/groups/${GROUP_ID}/nights`) {
-      const { id, startsAt, location } = request.postDataJSON() as Record<string, string>
-      addNight(id!, startsAt!, location!)
-      return route.fulfill(json(201, detail(id!)))
+      const made = request.postDataJSON() as {
+        id: string
+        startsAt?: string
+        location?: string
+        dateOptions?: typeof options
+      }
+      addNight(made.id, made.startsAt ?? null, made.location ?? null)
+      options = made.dateOptions ?? []
+      return route.fulfill(json(201, detail(made.id)))
     }
     if (pathname === '/nights') return route.fulfill(json(200, [...nights.keys()].map(summary)))
     if (pathname.startsWith('/suggestions/')) {
@@ -168,7 +195,7 @@ export async function fakeWorker(
       const saved = request.postDataJSON() as SavedResponse
       if (!saved.ranking.every(({ gameId }) => games.has(gameId))) return route.fulfill(json(409, { error: 'game-gone' }))
       // Like the Worker, a No holds no ranking.
-      response = saved.attendance === 'no' ? { ...saved, ranking: [] } : saved
+      response = saved.attendance === 'no' ? { ...saved, ranking: [] } : { ...saved, attendance: saved.attendance ?? null }
       return route.fulfill(json(200, detail(id)))
     }
     if (pathname.endsWith('/suggestions')) {
@@ -176,6 +203,28 @@ export async function fakeWorker(
       const game = request.postDataJSON() as { id: string; name: string }
       games.set(game.id, { ...game, canEdit: !game.name.startsWith('Theirs') })
       return route.fulfill(json(201, detail(id)))
+    }
+    if (pathname.endsWith('/date-options')) {
+      options = (request.postDataJSON() as { options: typeof options }).options
+      for (const kept of [...answers.keys()]) if (!options.some(({ id }) => id === kept)) answers.delete(kept)
+      return route.fulfill(json(200, detail(id)))
+    }
+    if (pathname.endsWith('/my-date-answers')) {
+      const saved = request.postDataJSON() as { answers: { optionId: string; answer: Answer }[]; best: string | null }
+      answers = new Map(saved.answers.map(({ optionId, answer }) => [optionId, answer]))
+      best = saved.best
+      return route.fulfill(json(200, detail(id)))
+    }
+    if (pathname.endsWith('/pick-date')) {
+      const pick = request.postDataJSON() as { optionId: string; location?: string }
+      const picked = options.find(({ id: optionId }) => optionId === pick.optionId)!
+      nights.set(id, { ...night, status: 'open', startsAt: picked.startsAt, location: pick.location ?? night.location })
+      // The member's answer for the date is their attendance (FR-DP-6).
+      response = { ...response, attendance: answers.get(picked.id) ?? null }
+      options = []
+      answers = new Map()
+      best = null
+      return route.fulfill(json(200, detail(id)))
     }
     if (pathname.endsWith('/plan')) return route.fulfill(json(200, seenTables()))
     if (pathname.endsWith('/responses') || pathname.endsWith('/plans')) {
@@ -189,7 +238,11 @@ export async function fakeWorker(
       return route.fulfill(json(200, { notReplied: ['Gus L', 'Hana J'], plan }))
     }
     if (request.method() === 'PATCH') {
-      const change = request.postDataJSON() as { locked?: boolean }
+      const change = request.postDataJSON() as { locked?: boolean; location?: string; cancel?: boolean }
+      if (change.location !== undefined && !change.cancel && change.locked === undefined) {
+        nights.set(id, { ...night, location: change.location })
+        return route.fulfill(json(200, detail(id)))
+      }
       const status = change.locked === undefined ? 'cancelled' : change.locked ? 'locked' : 'open'
       if (status !== 'locked') plan = null
       nights.set(id, { ...night, status })

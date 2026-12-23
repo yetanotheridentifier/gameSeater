@@ -1,5 +1,6 @@
 import {
   API_LIMITS,
+  DATE_POLL_LIMITS,
   locationSchema,
   nightTime,
   type CreateNightBody,
@@ -8,10 +9,11 @@ import {
 } from '@gameseater/core'
 import { useId, useState, type ReactNode } from 'react'
 import { FormSheet } from '../dialogs.tsx'
-import { Calendar, Clock, Pin, Users, Warning } from '../icons.tsx'
+import { Calendar, CircleMinus, CirclePlus, Clock, Pin, Users, Warning } from '../icons.tsx'
 import type { StoredPlayer } from '../player.ts'
 import { textField, toast } from '../ui.ts'
 import type { NightsApi } from './Nights.tsx'
+import { optionLabel, optionText } from './nightText.ts'
 import Offers from './Offers.tsx'
 import { useTypeAhead } from './useTypeAhead.ts'
 
@@ -27,7 +29,7 @@ type Props = {
   api: Pick<NightsApi, 'listLocations'>
   onCancel: () => void
   /** Saves the night. For a new one, every attempt carries the same ID, so a retry makes no second night. */
-  onSubmit: (groupId: string, night: Extract<CreateNightBody, { startsAt: string }>) => Promise<void>
+  onSubmit: (groupId: string, night: CreateNightBody) => Promise<void>
   /** What sits at the foot of the sheet, such as Cancel night. */
   children?: ReactNode
 }
@@ -48,7 +50,14 @@ function defaultStart(): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 19)
 }
 
-/** S7, New night and Edit night: group, date and start as rows with the phone's own pickers, and the place. */
+/** One date option the form holds: the ID it keeps if it stays (FR-DP-5) and when the night would start. */
+type DateChoice = { id: string; startsAt: string }
+
+/**
+ * S7, New night and Edit night: group, date and start as rows with the phone's own pickers, and the place.
+ * A new night may instead Find a date: a list of 2 to 8 dates for the group to answer, with the place
+ * optional until one is picked (FR-DP-1). A night still finding a date is edited as that list (FR-DP-5).
+ */
 export default function NightForm({
   title,
   action,
@@ -68,6 +77,9 @@ export default function NightForm({
   const [date, setDate] = useState(initial.date)
   const [time, setTime] = useState(initial.time)
   const [location, setLocation] = useState(night?.location ?? '')
+  const [finding, setFinding] = useState(night?.status === 'finding_date')
+  const [initialDates] = useState<DateChoice[]>(() => night?.dateOptions.map(({ id, startsAt }) => ({ id, startsAt })) ?? [])
+  const [dates, setDates] = useState(initialDates)
   const pastLocations = useTypeAhead(api.listLocations, player, groupId)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -81,21 +93,27 @@ export default function NightForm({
   // A night that has started can keep its start, so its place can still be corrected.
   const passed = valid && start.getTime() <= now && !(night && unmoved)
   const parsedLocation = locationSchema.safeParse(location)
-  const changed = !night || !unmoved || (parsedLocation.success && parsedLocation.data !== night.location)
-  const canSubmit = valid && !passed && parsedLocation.success && changed && !!groupId && !saving
+  const datesChanged = dates.length !== initialDates.length || dates.some(({ id }, i) => id !== initialDates[i]?.id)
+  const placeChanged = parsedLocation.success && parsedLocation.data !== night?.location
+  const changed = !night || (finding ? datesChanged || placeChanged : !unmoved || placeChanged)
+  // A date poll's place is optional, but if something is typed it has to be a place.
+  const placeOk = finding ? location.trim() === '' || parsedLocation.success : parsedLocation.success
+  const datesOk = !finding || (dates.length >= DATE_POLL_LIMITS.optionsMin && dates.length <= DATE_POLL_LIMITS.optionsMax)
+  const canSubmit = (finding || (valid && !passed)) && placeOk && datesOk && changed && !!groupId && !saving
   const shown = valid ? nightTime(startsAt) : null
 
   async function submit() {
-    if (!parsedLocation.success) return
+    if (!placeOk) return
     setSaving(true)
     setFailed(false)
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     try {
-      await onSubmit(groupId, {
-        id,
-        startsAt,
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        location: parsedLocation.data,
-      })
+      if (finding) {
+        const dateOptions = [...dates].sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+        await onSubmit(groupId, { id, timeZone, dateOptions, ...(parsedLocation.success ? { location: parsedLocation.data } : {}) })
+      } else if (parsedLocation.success) {
+        await onSubmit(groupId, { id, startsAt, timeZone, location: parsedLocation.data })
+      }
     } catch {
       setFailed(true)
       setSaving(false)
@@ -105,8 +123,8 @@ export default function NightForm({
   return (
     <FormSheet title={title} action={action} canSubmit={canSubmit} onCancel={onCancel} onSubmit={submit}>
       <div className="flex min-h-0 flex-1 flex-col gap-6 px-4 pt-6 pb-[calc(env(safe-area-inset-bottom)+--spacing(2))]">
-        <div className="shrink-0 overflow-hidden rounded-md bg-surface">
-          {groups && (
+        {groups && (
+          <div className="shrink-0 overflow-hidden rounded-md bg-surface">
             <PickerRow
               icon={<Users size={20} />}
               label="Group"
@@ -125,7 +143,32 @@ export default function NightForm({
                 ))}
               </select>
             </PickerRow>
-          )}
+          </div>
+        )}
+        {!night && (
+          <div
+            role="radiogroup"
+            aria-label="When"
+            className="flex shrink-0 gap-1 rounded-md bg-separator/45 p-1"
+          >
+            {([false, true] as const).map(find => (
+              <button
+                key={String(find)}
+                type="button"
+                role="radio"
+                aria-checked={finding === find}
+                onClick={() => setFinding(find)}
+                className={`min-h-10 flex-1 rounded-sm text-callout font-semibold focus-visible:outline-2 focus-visible:outline-focus ${finding === find ? 'bg-surface-raised text-ink shadow-sm' : 'text-ink-muted'}`}
+              >
+                {find ? 'Find a date' : 'Set a date'}
+              </button>
+            ))}
+          </div>
+        )}
+        {finding ? (
+          <DateList dates={dates} onChange={setDates} />
+        ) : (
+        <div className="shrink-0 overflow-hidden rounded-md bg-surface">
           <PickerRow icon={<Calendar size={20} />} label="Date" value={shown?.date ?? ''}>
             <input
               type="date"
@@ -155,7 +198,8 @@ export default function NightForm({
             />
           </PickerRow>
         </div>
-        {passed && (
+        )}
+        {passed && !finding && (
           <p role="status" className="flex items-center gap-2 text-callout text-warning">
             <Warning />
             Choose a time that is still to come.
@@ -190,7 +234,7 @@ export default function NightForm({
             }}
           />
           <p id={hintId} className="text-footnote text-ink-muted">
-            Don&apos;t enter a home address.
+            {finding ? "Optional until the date is picked. Don't enter a home address." : "Don't enter a home address."}
           </p>
         </div>
         {failed && (
@@ -242,4 +286,119 @@ function PickerRow({
       {children}
     </div>
   )
+}
+
+/**
+ * The dates of a night finding a date (FR-DP-1, FR-DP-5), soonest first: each can be removed, and one is
+ * added at a time with the phone's own pickers. An option is never edited in place, so an answer never
+ * moves to a different time.
+ */
+function DateList({ dates, onChange }: { dates: DateChoice[]; onChange: (dates: DateChoice[]) => void }) {
+  const [adding, setAdding] = useState<{ date: string; time: string; now: number } | null>(null)
+  const sorted = [...dates].sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+  const draft = adding ? new Date(`${adding.date}T${adding.time}`) : null
+  const valid = draft !== null && !Number.isNaN(draft.getTime())
+  const startsAt = valid ? draft.toISOString() : ''
+  const passed = valid && draft.getTime() <= adding!.now
+  const repeated = valid && dates.some(date => date.startsAt === startsAt)
+  const shown = valid ? nightTime(startsAt) : null
+
+  return (
+    <div className="flex shrink-0 flex-col">
+      <h3 className="px-4 pb-2 text-footnote tracking-[0.02em] text-ink-muted uppercase">{`Dates · ${dates.length}`}</h3>
+      <div className="overflow-hidden rounded-md bg-surface">
+        {sorted.map(({ id, startsAt: start }) => (
+          <div key={id} className="flex min-h-13 items-center gap-3 border-b border-separator py-0.5 pr-1 pl-4">
+            <span aria-hidden="true" className="text-ink-muted">
+              <Calendar size={20} />
+            </span>
+            <span className="min-w-0 flex-1 text-body">{optionText(start)}</span>
+            <button
+              type="button"
+              aria-label={`Remove ${optionLabel(start)}`}
+              className="flex size-touch-min items-center justify-center text-ink-muted focus-visible:outline-2 focus-visible:outline-focus"
+              onClick={() => onChange(dates.filter(date => date.id !== id))}
+            >
+              <CircleMinus />
+            </button>
+          </div>
+        ))}
+        {adding ? (
+          <>
+            <PickerRow icon={<Calendar size={20} />} label="Date" value={shown?.date ?? ''}>
+              <input
+                type="date"
+                aria-label="Date"
+                required
+                value={adding.date}
+                className={picker}
+                onClick={openPicker}
+                onChange={event => setAdding({ ...adding, date: event.target.value, now: Date.now() })}
+              />
+            </PickerRow>
+            <PickerRow icon={<Clock size={20} />} label="Start" value={shown?.time ?? ''}>
+              <input
+                type="time"
+                aria-label="Start"
+                required
+                value={adding.time}
+                className={picker}
+                onClick={openPicker}
+                onChange={event => setAdding({ ...adding, time: event.target.value, now: Date.now() })}
+              />
+            </PickerRow>
+            <div className="flex">
+              <button type="button" className={addAction} onClick={() => setAdding(null)}>
+                Cancel date
+              </button>
+              <button
+                type="button"
+                disabled={!valid || passed || repeated}
+                className={`${addAction} font-semibold`}
+                onClick={() => {
+                  onChange([...dates, { id: crypto.randomUUID(), startsAt }])
+                  setAdding(null)
+                }}
+              >
+                Add
+              </button>
+            </div>
+          </>
+        ) : (
+          dates.length < DATE_POLL_LIMITS.optionsMax && (
+            <button
+              type="button"
+              className="flex min-h-13 w-full items-center gap-3 px-4 py-2 text-left text-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+              onClick={() => setAdding({ ...defaultAdding(dates), now: Date.now() })}
+            >
+              <CirclePlus />
+              <span className="flex-1 text-body">Add date</span>
+            </button>
+          )
+        )}
+      </div>
+      {passed && (
+        <p role="status" className="flex items-center gap-2 px-4 pt-2 text-callout text-warning">
+          <Warning />
+          Choose a time that is still to come.
+        </p>
+      )}
+      {repeated && (
+        <p role="status" className="flex items-center gap-2 px-4 pt-2 text-callout text-warning">
+          <Warning />
+          That date is already in the list.
+        </p>
+      )}
+    </div>
+  )
+}
+
+const addAction =
+  'flex min-h-touch-min flex-1 items-center justify-center border-t border-separator text-body text-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:opacity-50'
+
+/** The inputs of a date about to be added: the day after the latest date in the list, or tomorrow, at 19:00. */
+function defaultAdding(dates: DateChoice[]): { date: string; time: string } {
+  const latest = dates.reduce((a, { startsAt }) => (startsAt > a ? startsAt : a), '')
+  const after = latest ? new Date(latest) : defaultStart()
+  return toInputs(latest ? new Date(after.getFullYear(), after.getMonth(), after.getDate() + 1, 19) : after)
 }

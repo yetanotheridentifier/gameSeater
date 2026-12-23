@@ -22,7 +22,10 @@ import {
   type GameDetails,
   type InviteBody,
   type NightList,
+  type PickDateBody,
   type PlayerView,
+  type ReplaceDateOptionsBody,
+  type SaveDateAnswersBody,
   type SavePlanBody,
   type SaveResponseBody,
   type UpdateGroupBody,
@@ -196,8 +199,24 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
       parsed(await send('GET', nightPath(nightId), credentials, undefined), nightDetailSchema),
     createNight: async (credentials: Credentials, groupId: string, night: CreateNightBody) =>
       parsed(await send('POST', `${groupPath(groupId)}/nights`, credentials, night), nightDetailSchema),
-    editNight: async (credentials: Credentials, nightId: string, edit: { startsAt: string; location: string }) =>
-      parsed(await send('PATCH', nightPath(nightId), credentials, edit), nightDetailSchema),
+    /** A night finding a date takes only a location; a start is refused (409 `finding-date`). */
+    editNight: async (
+      credentials: Credentials,
+      nightId: string,
+      edit: { startsAt: string; location: string } | { location: string },
+    ) => parsed(await send('PATCH', nightPath(nightId), credentials, edit), nightDetailSchema),
+    /**
+     * The date options a night finding a date is to have, whole (FR-DP-5): an option kept keeps its ID,
+     * start and answers. Organiser and group admins only. Answers with the night.
+     */
+    replaceDateOptions: async (credentials: Credentials, nightId: string, options: ReplaceDateOptionsBody['options']) =>
+      parsed(await send('PUT', `${nightPath(nightId)}/date-options`, credentials, { options }), nightDetailSchema),
+    /** All of the player's answers to the dates, in place of the ones before (FR-DP-2). */
+    saveDateAnswers: async (credentials: Credentials, nightId: string, answers: SaveDateAnswersBody) =>
+      parsed(await send('PUT', `${nightPath(nightId)}/my-date-answers`, credentials, answers), nightDetailSchema),
+    /** Picks the date (FR-DP-6), giving a location if the night has none. Answers with the open night. */
+    pickDate: async (credentials: Credentials, nightId: string, pick: PickDateBody) =>
+      parsed(await send('POST', `${nightPath(nightId)}/pick-date`, credentials, pick), nightDetailSchema),
     cancelNight: async (credentials: Credentials, nightId: string) =>
       parsed(await send('PATCH', nightPath(nightId), credentials, { cancel: true }), nightDetailSchema),
     /** Deletes the night for good. Group admins only. */

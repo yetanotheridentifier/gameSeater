@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api.ts'
 import NightDetail from './NightDetail.tsx'
 import type { NightsApi } from './Nights.tsx'
-import { planCalls } from '../tables/fixtures.ts'
+import { dateCalls, planCalls } from '../tables/fixtures.ts'
 
 /** The games on a night (S6) and the Suggest and Edit game sheets (S8). */
 
@@ -84,6 +84,7 @@ function fakeApi(shown: Night) {
     getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => ({ attendance: 'yes', ranking: [] })),
     saveMyResponse: vi.fn<NightsApi['saveMyResponse']>(async () => shown),
     ...planCalls(),
+    ...dateCalls(),
   }
 }
 
