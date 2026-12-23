@@ -63,6 +63,7 @@ beforeEach(async () => {
   }
   ;[sam, dan, priya, alex, ellie, gus, hana] = members as [Player, Player, Player, Player, Player, Player, Player]
   nightId = await createNight(worker.fetch, sam, group.groupId)
+  await respond(dan, 'yes') // only a Yes suggests
   brass = await suggest('Brass: Birmingham')
   heat = await suggest('Heat')
   await respond(sam, 'yes', `${brass}*`, heat)
@@ -221,6 +222,7 @@ describe('saving a plan', () => {
     const stranger = (await createGroup(worker, 'Strangers')).admin
     const night = nightId
     nightId = await createNight(worker.fetch, sam, group.groupId)
+    await respond(dan, 'yes')
     const elsewhere = await suggest('Azul')
     nightId = night
     await setLocked(false)

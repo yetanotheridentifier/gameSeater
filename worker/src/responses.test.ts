@@ -100,8 +100,8 @@ const closings: [string, () => Promise<unknown>][] = [
 
 describe('PUT /nights/:nightId/my-response', () => {
   it('saves the attendance, the order and Can teach together, and answers with the night', async () => {
-    expect(await mine(dan)).toEqual({ attendance: null, ranking: [] })
-    expect((await see(dan)).myAttendance).toBeNull()
+    // Suggesting made dan a Yes, with no ranking.
+    expect(await mine(dan)).toEqual({ attendance: 'yes', ranking: [] })
 
     const night = await respond(dan, 'yes', heat, `${brass}*`)
     expect(night).toMatchObject({
@@ -139,13 +139,25 @@ describe('PUT /nights/:nightId/my-response', () => {
     expect(results[0]!.updated_at >= before).toBe(true)
   })
 
-  it('keeps the ranking of a player who changes to No, but counts it for nothing', async () => {
+  it('clears the ranking of a player who saves No, so a No never holds one', async () => {
     await respond(dan, 'yes', `${brass}*`)
     const night = await respond(dan, 'no', `${brass}*`)
     expect(night).toMatchObject({ myAttendance: 'no', attendees: [], declined: 1 })
     expect(counts(night)[0]).toEqual(['Brass: Birmingham', 0, 0])
     expect(await everyones()).toEqual([])
-    expect((await mine(dan)).ranking).toEqual(ranking(`${brass}*`))
+    expect(await mine(dan)).toEqual({ attendance: 'no', ranking: [] })
+    const rows = await (await db()).prepare('SELECT COUNT(*) AS n FROM preferences WHERE player_id = ?').bind(dan.id).first<{ n: number }>()
+    expect(rows!.n).toBe(0)
+  })
+
+  it('lets a Maybe rank and tick Can teach, and an unanswered player rank nothing without saying Yes or Maybe', async () => {
+    expect(await respond(sam, 'maybe', `${heat}*`, brass)).toMatchObject({ myAttendance: 'maybe' })
+    expect((await mine(sam)).ranking).toEqual(ranking(`${heat}*`, brass))
+    const priya = await memberOf(group, 'Priya')
+    const refused = await put(priya, { ranking: ranking(brass) })
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toEqual({ error: 'invalid-body', fields: ['attendance'] })
+    expect(await mine(priya)).toEqual({ attendance: null, ranking: [] })
   })
 
   it.each([
@@ -297,7 +309,7 @@ describe('withdrawing a game', () => {
   beforeEach(async () => {
     await respond(group.admin, 'yes', brass, heat, `${wingspan}*`)
     await respond(sam, 'maybe', wingspan, brass)
-    await respond(dan, 'no', heat, `${brass}*`, wingspan)
+    await respond(dan, 'maybe', heat, `${brass}*`, wingspan)
   })
 
   it.each([
@@ -307,8 +319,8 @@ describe('withdrawing a game', () => {
     const response = await withdraw(who(), brass)
     expect(response.status).toBe(200)
     expect(counts((await response.json()) as NightDetail)).toEqual([
-      ['Heat', 1, 0],
-      ['Wingspan', 2, 1],
+      ['Heat', 2, 0],
+      ['Wingspan', 3, 1],
     ])
     expect((await mine(group.admin)).ranking).toEqual(ranking(heat, `${wingspan}*`))
     expect((await mine(sam)).ranking).toEqual(ranking(wingspan))
@@ -406,7 +418,7 @@ describe('the responses and preferences tables', () => {
     const refused = (write: Promise<unknown>) => expect(write).rejects.toThrow(/constraint/i)
     await refused(run('INSERT INTO responses VALUES (?, ?, ?, ?)', nightId, dan.id, 'late', '2026-12-01T00:00:00.000Z'))
     // No response to hang the ranking on.
-    await refused(prefer(brass, 1))
+    await refused(prefer(brass, 1, 0, sam.id))
     await respond(dan, 'yes', brass)
     await refused(prefer(heat, 0))
     await refused(prefer(heat, 2, 2))

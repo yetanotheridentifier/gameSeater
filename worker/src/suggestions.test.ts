@@ -37,7 +37,12 @@ beforeEach(async () => {
   sam = await memberOf(group)
   dan = await memberOf(group)
   nightId = await createNight(worker.fetch, group.admin, group.groupId)
+  // Only a Yes suggests (FR-GS-1), so these two have said so; a test changes that where it needs to.
+  for (const player of [sam, dan]) await say(player, 'yes')
 })
+
+const say = (player: Player, attendance: string, night = nightId) =>
+  send(worker.fetch, 'PUT', `/nights/${night}/my-response`, player, { attendance, ranking: [] })
 
 async function memberOf({ groupId, joinCode }: GroupFixture) {
   const player = await register(worker.fetch)
@@ -116,6 +121,31 @@ describe('POST /nights/:nightId/suggestions', () => {
     ])
   })
 
+  it.each(['maybe', 'no', null])('refuses a player whose attendance is %s, with needs-yes, and adds nothing', async attendance => {
+    const player = await memberOf(group)
+    if (attendance) expect((await say(player, attendance)).status).toBe(200)
+    expect((await see(player)).canSuggest).toBe(false)
+    const response = await suggest(player, game('Heat'))
+    expect([response.status, await errorOf(response)]).toEqual([409, 'needs-yes'])
+    expect(await names()).toEqual([])
+  })
+
+  it('lets a Yes suggest, and keeps the game, editable and withdrawable, when they change to Maybe or No', async () => {
+    const heat = game('Heat')
+    expect((await suggest(sam, heat)).status).toBe(201)
+    for (const attendance of ['maybe', 'no']) {
+      await say(sam, attendance)
+      const seen = await see(sam)
+      expect(seen.suggestions.map(({ name, canEdit }) => [name, canEdit])).toEqual([['Heat', true]])
+      expect(seen.canSuggest).toBe(false)
+      expect((await suggest(sam, game('Azul'))).status).toBe(409)
+      expect((await change(sam, heat.id, edited('Heat 2'))).status).toBe(200)
+      await change(sam, heat.id, edited('Heat'))
+    }
+    expect((await change(sam, heat.id, { withdraw: true })).status).toBe(200)
+    expect(await names()).toEqual([])
+  })
+
   it('answers a retry of the same suggestion with 200 and adds nothing, even when the night is full', async () => {
     await fill(API_LIMITS.suggestionsPerNight - 1)
     const body = game('Heat')
@@ -154,6 +184,7 @@ describe('POST /nights/:nightId/suggestions', () => {
   it('allows the same name on another night', async () => {
     await suggest(sam, game('Heat'))
     const other = await createNight(worker.fetch, group.admin, group.groupId)
+    await say(sam, 'yes', other)
     expect((await suggest(sam, game('Heat'), other)).status).toBe(201)
   })
 

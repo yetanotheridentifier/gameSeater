@@ -122,15 +122,19 @@ describe('My response (S9)', () => {
   it('starts empty, and saves the reply, the order and Can teach in one go, then returns to the night', async () => {
     const api = await open()
     expect(pressed()).toEqual([])
-    expect(screen.getByText('Tap + on a game to rank it. Your first pick is 1.')).toBeTruthy()
-    expect(unranked()).toEqual(['Rank Brass', 'Rank Cascadia', 'Rank Ark Nova', 'Rank Heat'])
+    // Only a Yes or Maybe ranks (FR-RP-2): until one is chosen there is nothing to rank.
+    expect(screen.getByText('Choose Yes or Maybe to rank games.')).toBeTruthy()
+    expect(unranked()).toEqual([])
     expect(button('Save').disabled).toBe(true)
     expect(screen.getByText('Choose Yes, Maybe or No to save.')).toBeTruthy()
 
+    press('Yes')
+    expect(screen.queryByText('Choose Yes or Maybe to rank games.')).toBeNull()
+    expect(screen.getByText('Tap + on a game to rank it. Your first pick is 1.')).toBeTruthy()
+    expect(unranked()).toEqual(['Rank Brass', 'Rank Cascadia', 'Rank Ark Nova', 'Rank Heat'])
     press('Rank Heat')
     press('Rank Brass')
     fireEvent.click(teach('Brass'))
-    press('Yes')
     expect(screen.queryByText('Choose Yes, Maybe or No to save.')).toBeNull()
     expect(ranked()).toEqual(['Heat, ranked 1, 2–4 players', 'Brass, ranked 2, 2–4 players'])
     expect(api.saveMyResponse).not.toHaveBeenCalled()
@@ -298,14 +302,6 @@ describe('leaving My response', () => {
     expect(api.saveMyResponse.mock.calls).toEqual([[credentials, NIGHT, response('yes', 'Brass*')]])
   })
 
-  it('cannot save from the prompt without a reply', async () => {
-    await open()
-    press('Rank Heat')
-    press('Back')
-    expect((within(sheet()).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(within(sheet()).getByText('Choose Yes, Maybe or No to save.')).toBeTruthy()
-  })
-
   it('has the browser ask before closing the page with unsaved changes', async () => {
     await open(response('yes', 'Brass'))
     const leave = () => {
@@ -357,7 +353,7 @@ describe('when saving My response fails', () => {
   ] as const)('shows what was last saved once the night is %s', async (_label, change, text) => {
     const api = await open(response('yes', 'Brass*'))
     api.saveMyResponse.mockRejectedValue(new ApiError(409, 'night-closed'))
-    api.getNight.mockResolvedValue(night({ ...change, myAttendance: 'yes', canSuggest: false }))
+    api.getNight.mockResolvedValue(night({ ...change, myAttendance: 'yes', canSuggest: false, canRespond: false }))
     press('Rank Heat')
     press('Save')
     expect(await screen.findByText(text)).toBeTruthy()
@@ -371,7 +367,7 @@ describe('when saving My response fails', () => {
   it('returns to the night, now cancelled, if it was cancelled meanwhile', async () => {
     const api = await open(response('yes', 'Brass'))
     api.saveMyResponse.mockRejectedValue(new ApiError(409, 'night-closed'))
-    api.getNight.mockResolvedValue(night({ status: 'cancelled', canSuggest: false }))
+    api.getNight.mockResolvedValue(night({ status: 'cancelled', canSuggest: false, canRespond: false }))
     press('Maybe')
     press('Save')
     expect(await screen.findByRole('heading', { name: 'This night is cancelled' })).toBeTruthy()
@@ -386,7 +382,7 @@ describe('a locked night', () => {
     [null, "You didn't reply"],
   ] as const)('shows My response read only: %s', async (attendance, text) => {
     const ranking = attendance === 'no' || attendance === null ? [] : (['Brass*', 'Heat'] as const)
-    await open(response(attendance, ...ranking), night({ myAttendance: attendance, status: 'locked', canSuggest: false }))
+    await open(response(attendance, ...ranking), night({ myAttendance: attendance, status: 'locked', canSuggest: false, canRespond: false }))
     expect(screen.getByText(text)).toBeTruthy()
     expect(screen.getByText('Responses are locked. Ask the organiser to unlock.')).toBeTruthy()
     expect(screen.queryByRole('list')?.textContent ?? null).toBe(ranking.length ? '1BrassTeaching2Heat' : null)
@@ -415,7 +411,7 @@ describe('the parts of the night My response feeds (S6)', () => {
     expect(pressed()).toEqual(['Yes'])
 
     api.saveMyResponse.mockRejectedValueOnce(new ApiError(409, 'night-closed'))
-    api.getNight.mockResolvedValue(night({ myAttendance: 'yes', status: 'locked', canSuggest: false }))
+    api.getNight.mockResolvedValue(night({ myAttendance: 'yes', status: 'locked', canSuggest: false, canRespond: false }))
     press('No')
     expect(await screen.findByText('Responses are locked.')).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Your attendance' })).toBeNull()
@@ -448,7 +444,7 @@ describe('the parts of the night My response feeds (S6)', () => {
   })
 
   it('has nothing to reply to once the night is over', async () => {
-    await openNight(night({ canSuggest: false }))
+    await openNight(night({ canSuggest: false, canRespond: false }))
     expect(screen.queryByRole('group', { name: 'Your attendance' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'My response' })).toBeNull()
     expect(screen.queryByText('Responses are locked.')).toBeNull()

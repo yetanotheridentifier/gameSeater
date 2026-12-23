@@ -53,7 +53,8 @@ const needsYesOrMaybe = (c: Context) => c.json({ error: 'needs-yes-or-maybe' }, 
  * night. One transaction, and each statement carries the same condition, so a response is saved
  * entirely or not at all, even as the night locks, its date is picked or a game is withdrawn.
  *
- * Attendance comes with the response once the night has a date, and never before (FR-DP-3).
+ * Attendance comes with the response once the night has a date, and never before (FR-DP-3). Only a Yes or
+ * Maybe ranks, so a player with no attendance cannot save a ranking, and a No is saved with an empty one.
  */
 responses.put('/nights/:nightId/my-response', requirePlayer, requireNight, async c => {
   const body = await parseBody(c, saveResponseBodySchema)
@@ -67,7 +68,8 @@ responses.put('/nights/:nightId/my-response', requirePlayer, requireNight, async
   if (!night.canRespond) return c.var.takesGames ? needsYesOrMaybe(c) : nightClosed(c)
   const db = c.env.DB
   const player = c.var.player.id
-  const ranking = JSON.stringify(body.data.ranking)
+  // A No holds no ranking (FR-RP-2): saving one clears what was there, whatever the body carries.
+  const ranking = JSON.stringify(attendance === 'no' ? [] : body.data.ranking)
   const status = findingDate ? 'finding_date' : 'open'
 
   const [saved] = await db.batch([

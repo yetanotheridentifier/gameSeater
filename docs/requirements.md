@@ -69,7 +69,7 @@ A night can be created before anyone knows when it is. The group answers a short
 
 | ID | Requirement | MVP |
 | --- | --- | --- |
-| FR-GS-1 | Any group member picks an upcoming night (soonest first) and suggests a game by name. | Yes |
+| FR-GS-1 | Any group member picks an upcoming night (soonest first) and, once they have said Yes to it, suggests a game by name. A Maybe, a No or no answer cannot suggest. A game stays if its suggester later changes to Maybe or No, and they can still edit or withdraw it (FR-GS-4). | Yes |
 | FR-GS-2 | The suggester sets min, preferred and max players. Preferred is required; min and max are optional and default to preferred − 1 and + 1 (never below 2). | Yes |
 | FR-GS-3 | Duplicate names on the same night are blocked, matching case- and punctuation-insensitively, with a prompt to rank the existing one instead. | Yes |
 | FR-GS-4 | The suggester can edit or withdraw a suggestion until the organiser locks the night. Until then, a group admin can also withdraw any suggestion, but not edit it. | Yes |
@@ -81,7 +81,7 @@ A night can be created before anyone knows when it is. The group answers a short
 | ID | Requirement | MVP |
 | --- | --- | --- |
 | FR-RP-1 | Each member sets attendance per night: Yes, Maybe or No. Choosing Maybe shows: “As a Maybe, you’re seated after everyone who said Yes.” | Yes |
-| FR-RP-2 | Yes and Maybe players rank the games they would play: 1 = most wanted, then 2, 3 and so on, with no ties and no gaps. Unranked games mean “would rather not”. | Yes |
+| FR-RP-2 | Yes and Maybe players rank the games they would play: 1 = most wanted, then 2, 3 and so on, with no ties and no gaps. Unranked games mean “would rather not”. A No, or no answer, cannot rank or tick Can teach, and saving a No clears any ranking. | Yes |
 | FR-RP-3 | Ranking is drag-to-order on mobile, with tap-to-add from the unranked list. | Yes |
 | FR-RP-4 | Each ranked game has a “Can teach” checkbox, with the hint “Tick if you know the rules well enough to explain them”. | Yes |
 | FR-RP-5 | Responses can change until the organiser locks the night. | Yes |

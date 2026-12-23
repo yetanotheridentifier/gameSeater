@@ -161,10 +161,13 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
       : nightIsPast({ startsAt: row.starts_at_utc, timeZone: row.tz }, at)
   const findingDate = row.status === 'finding_date'
   const takesGames = (row.status === 'open' || findingDate) && !past
-  // While the date is open, ranking needs a Yes or Maybe on some option, and suggesting a Yes (FR-DP-3).
+  // Only a Yes suggests a game (FR-GS-1). While the date is open, "Yes" means a Yes to some option, and
+  // ranking needs a Yes or Maybe on some option (FR-DP-3). On a dated night anyone may respond, since a
+  // response carries its attendance, and a No holds no ranking (FR-RP-2).
   const mine = answers.filter(answer => answer.playerId === playerId)
   const canRespond = takesGames && (!findingDate || mine.some(answer => answer.answer !== 'no'))
-  const canSuggest = takesGames && (!findingDate || mine.some(answer => answer.answer === 'yes'))
+  const canSuggest =
+    takesGames && (findingDate ? mine.some(answer => answer.answer === 'yes') : row.my_attendance === 'yes')
   const tables = row.status === 'locked' ? await publishedPlan(db, nightId, playerId) : null
   const tallyGames = games.map(game => ({
     suggestedBy: game.suggested_by,

@@ -135,8 +135,10 @@ is one, and under Past, by the latest, once every option has started (`everyOpti
 
 ## Game suggestions
 
-Any member suggests a game for a night that is open and not past (`canSuggest`): not one that is locked,
-cancelled or over by `nightIsPast`. While that holds, the player who suggested a game can edit or
+A member who has said Yes to a night that is open and not past suggests a game for it (`canSuggest`): a Maybe,
+a No or a member who has not answered cannot, and nor can anyone on a night that is locked, cancelled or over
+by `nightIsPast`. The insert checks the caller's Yes in the same statement. A game stays when its suggester
+later changes to Maybe or No. While the night takes games, the player who suggested a game can edit or
 withdraw it. A group admin can withdraw anyone's game, including one whose suggester has left the group,
 but not edit it: the app gives admins a withdraw button on the rows of other players' games. The night's
 organiser can do neither unless they are an admin. A past, locked or cancelled night keeps its games as
@@ -186,7 +188,9 @@ those they can teach (FR-RP-1 to 6). It is saved whole, in one request that repl
 Worker writes it in one transaction whose every statement asks that the night is open and every ranked
 game is a live one of that night, so a response is stored entirely or not at all, even as the night
 locks or a game is withdrawn. Responses close when the night is locked, cancelled or past
-(`canRespond`); while it is finding a date, see Date polls.
+(`canRespond`); while it is finding a date, see Date polls. A No holds no ranking: saving a response with
+attendance No stores an empty ranking whatever the body carried, and a response without attendance on a dated
+night is refused, so only a Yes or Maybe ever has ranks.
 
 Ranks run from 1 with no gaps or ties. `rankingOf` in `packages/core/src/optimiser/schema.ts` is the one
 statement of that, used for the request, the answers and the optimiser's input. A No keeps its ranking,
@@ -443,7 +447,7 @@ keeps working with a newer Worker that has added a field.
 | `PUT /nights/:nightId/my-date-answers` | Members of its group | `{ "answers": [{ "optionId", "answer" }], "best" }` (`best` an option answered Yes or Maybe, or `null`) | 200 with the night; 409 `not-finding-date`, `option-gone`, `night-changed` or `night-closed` (every option has started); nothing is saved on any refusal |
 | `POST /nights/:nightId/pick-date` | The organiser and group admins | `{ "optionId" }`, and `"location"` when the night has none | 200 with the night, now open; 400 `starts-in-past` or `location-needed`; 403 for another member; 409 `not-finding-date`, `option-gone` or `night-changed` |
 | `DELETE /nights/:nightId` | Group admins | | 204; 403 for another member, the organiser included |
-| `POST /nights/:nightId/suggestions` | Members of its group | `{ "id", "name", "preferredPlayers" }`, and optionally `"minPlayers"` and `"maxPlayers"` (missing or `null` for automatic) | 201 with the night; 200 when the same player retries the same suggestion; 409 `duplicate`, `cap-reached` (30 on the night), `needs-yes` (finding a date, with no Yes on any option), `night-closed` or `id-taken` |
+| `POST /nights/:nightId/suggestions` | Members of its group | `{ "id", "name", "preferredPlayers" }`, and optionally `"minPlayers"` and `"maxPlayers"` (missing or `null` for automatic) | 201 with the night; 200 when the same player retries the same suggestion; 409 `duplicate`, `cap-reached` (30 on the night), `needs-yes` (the caller has not said Yes to the night, or to any option while it is finding a date), `night-closed` or `id-taken` |
 | `PATCH /suggestions/:suggestionId` | The suggester; group admins to withdraw only | The same fields without the ID, all replaced, or `{ "withdraw": true }` | 200 with the night, also when it is already withdrawn; 403 for any other member, and for an admin editing someone else's game; 404 for editing a withdrawn game; 409 `duplicate` or `night-closed` |
 | `GET /nights/:nightId/my-response` | Members of its group | | 200 `{ "attendance", "ranking": [{ "gameId", "rank", "canTeach" }] }`, the caller's own, first choice first; `attendance` is `null` before they reply |
 | `PUT /nights/:nightId/my-response` | Members of its group | The same, with an attendance, or without one while the night is finding a date | 200 with the night; 400 `invalid-body` naming `attendance` when it is missing on a dated night or sent to one finding a date; 409 `game-gone` when a ranked game is not a live one of the night, `needs-yes-or-maybe` while finding a date without a Yes or Maybe on any option, `night-changed` when the date was picked meanwhile, or `night-closed`; nothing is saved on any refusal |

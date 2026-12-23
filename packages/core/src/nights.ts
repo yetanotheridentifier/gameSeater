@@ -165,8 +165,8 @@ export const nightDetailSchema = nightSummarySchema.extend({
    */
   canRespond: z.boolean(),
   /**
-   * The caller may suggest a game (FR-GS-1): the night takes responses and, while it is finding a date,
-   * the caller has said Yes to at least one option.
+   * The caller may suggest a game (FR-GS-1): the night takes responses and the caller has said Yes to it,
+   * or, while it is finding a date, to at least one option.
    */
   canSuggest: z.boolean(),
   /** While the night is finding a date, its options, soonest first (FR-DP-4); otherwise none. */

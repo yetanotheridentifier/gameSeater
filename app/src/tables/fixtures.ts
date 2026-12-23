@@ -95,7 +95,7 @@ export const night = (overrides: Partial<NightDetail> = {}): NightDetail => ({
   yourTable: null,
   ...overrides,
 })
-export const locked = (overrides: Partial<NightDetail> = {}) => night({ status: 'locked', canSuggest: false, ...overrides })
+export const locked = (overrides: Partial<NightDetail> = {}) => night({ status: 'locked', canSuggest: false, canRespond: false, ...overrides })
 
 const member = (displayName: string | null, marks: Partial<PublishedTable['players'][number]> = {}) => ({
   displayName,
