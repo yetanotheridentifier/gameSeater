@@ -47,7 +47,16 @@ const answers: [string, z.ZodType, unknown][] = [
   ['a group', groupDetailSchema, group],
   ['a group with its code', groupWithCodeSchema, { group, joinCode: 'seedthursdaygame' }],
   ['an invite', invitePreviewSchema, { id: ID, name: 'Thursday Games', memberNames: ['Jim B'] }],
-  ['the list of nights', nightListSchema, [summary, findingDate]],
+  [
+    'the list of nights',
+    nightListSchema,
+    [
+      summary,
+      findingDate,
+      { ...findingDate, earliestOptionAt: '2027-01-11T19:00:00.000Z', answeredAnyDate: false },
+      { ...findingDate, earliestOptionAt: null, answeredAnyDate: true },
+    ],
+  ],
   [
     'a night',
     nightDetailSchema,

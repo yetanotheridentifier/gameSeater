@@ -1,4 +1,4 @@
-import { type GroupSummary, type NightList, type NightSummary } from '@gameseater/core'
+import { nightTime, type GroupSummary, type NightList, type NightSummary } from '@gameseater/core'
 import { useEffect, useState } from 'react'
 import type { Api } from '../api.ts'
 import { Ban, Calendar } from '../icons.tsx'
@@ -185,7 +185,7 @@ function NightRow({ night, upcoming, onOpen }: { night: NightSummary; upcoming: 
       <span className="min-w-0 flex-1">
         <span className="block truncate text-headline">{night.groupName}</span>
         <span className="block truncate text-footnote text-ink-muted">
-          {finding ? (upcoming ? 'Find a date' : 'No date picked') : `${time} · ${night.location}`}
+          {finding ? findingText(night, upcoming) : `${time} · ${night.location}`}
         </span>
       </span>
       {night.status === 'cancelled' ? (
@@ -196,8 +196,17 @@ function NightRow({ night, upcoming, onOpen }: { night: NightSummary; upcoming: 
       ) : night.myAttendance ? (
         <ReplyChip reply={night.myAttendance} />
       ) : (
-        upcoming && night.status === 'open' && <span className="text-footnote font-semibold text-accent">Reply</span>
+        upcoming &&
+        (night.status === 'open' || (night.status === 'finding_date' && night.answeredAnyDate === false)) && (
+          <span className="text-footnote font-semibold text-accent">Reply</span>
+        )
       )}
     </button>
   )
+}
+
+/** The line under a night finding a date: "Find a date · from Sun 11 Jan", or "No date picked" once past. */
+function findingText({ earliestOptionAt }: NightSummary, upcoming: boolean): string {
+  if (!upcoming) return 'No date picked'
+  return earliestOptionAt ? `Find a date · from ${nightTime(earliestOptionAt).date}` : 'Find a date'
 }

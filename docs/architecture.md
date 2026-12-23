@@ -138,9 +138,10 @@ of options (a new night chooses Set a date or Find a date; an edit keeps the IDs
 Saving Edit night is two calls, the options and then the location, and the options stay saved if the
 location then fails. `DatePoll.tsx` holds the options on the night with their counts, Enough marks and the
 player's own answers (`DateOptionList`), Your dates (`YourDates`, which saves every answer at once) and Pick
-this date (`PickDate`). The night list shows the number of options for want of a day, and the list does not
-send the earliest option, so it does not show it. The Worker's list sends no reply for a poll, so a poll
-row has no Reply chip.
+this date (`PickDate`). The night list shows the number of options in place of a day. For a poll the Worker's
+list also sends `earliestOptionAt` (the earliest option still to come, or `null`) and `answeredAnyDate`
+(whether the caller has answered any option), both optional in the schema; the row reads "Find a date · from
+Sun 11 Jan" in the viewer's time zone, and shows Reply until the caller has answered a date.
 
 ## Game suggestions
 

@@ -127,6 +127,13 @@ export const nightSummarySchema = z.object({
   dateOptionCount: z.number().int().nonnegative(),
   /** The caller's own reply, or null before they have replied. */
   myAttendance: replySchema.nullable(),
+  /**
+   * Only in the list, and only for a night finding a date: the start of its earliest option still to come,
+   * or null when none is. Optional so a list from before it was sent still reads.
+   */
+  earliestOptionAt: startsAtSchema.nullable().optional(),
+  /** Only in the list, for a night finding a date: whether the caller has answered any of its options. */
+  answeredAnyDate: z.boolean().optional(),
 })
 export type NightSummary = z.infer<typeof nightSummarySchema>
 export const nightListSchema = z.array(nightSummarySchema)

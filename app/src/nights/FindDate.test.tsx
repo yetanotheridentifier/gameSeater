@@ -137,6 +137,38 @@ describe('The night list (S5, FR-DP-8)', () => {
     fireEvent.click(button('Past'))
     await waitFor(() => expect(screen.getByRole('button', { name: /Thursday Games/ }).textContent).toContain('No date picked'))
   })
+
+  it('shows the earliest date still to come, and Reply until the member has answered a date', async () => {
+    const api = fakeApi()
+    api.listNights.mockImplementation(async () => [
+      summary({ earliestOptionAt: at(2099, 1, 11, 14), answeredAnyDate: false }),
+    ])
+    const { unmount } = render(<Nights player={me} api={api} />)
+    const row = (await screen.findAllByRole('button', { name: /Thursday Games/ }))[0]!
+    expect(row.textContent).toBe('3 datesThursday GamesFind a date · from Sun 11 JanReply')
+    unmount()
+
+    api.listNights.mockImplementation(async () => [
+      summary({ earliestOptionAt: at(2099, 1, 11, 14), answeredAnyDate: true }),
+    ])
+    render(<Nights player={me} api={api} />)
+    const answered = (await screen.findAllByRole('button', { name: /Thursday Games/ }))[0]!
+    expect(answered.textContent).toBe('3 datesThursday GamesFind a date · from Sun 11 Jan')
+  })
+
+  it('shows no Reply on a cancelled night finding a date, and none under Past', async () => {
+    const api = fakeApi()
+    api.listNights.mockImplementation(async (_credentials, which) => [
+      which === 'past'
+        ? summary({ earliestOptionAt: null, answeredAnyDate: false })
+        : summary({ status: 'cancelled', earliestOptionAt: at(2099, 1, 11, 14), answeredAnyDate: false }),
+    ])
+    render(<Nights player={me} api={api} />)
+    const row = (await screen.findAllByRole('button', { name: /Thursday Games/ }))[0]!
+    expect(row.textContent).not.toContain('Reply')
+    fireEvent.click(button('Past'))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Thursday Games/ }).textContent).toBe('3 datesThursday GamesNo date picked'))
+  })
 })
 
 describe('A night finding a date (S6)', () => {

@@ -234,7 +234,8 @@ nights.get('/nights', requirePlayer, async c => {
   const { results } = await c.env.DB.prepare(
     `SELECT ${SUMMARY_COLUMNS}, n.tz,
        (SELECT MIN(o.starts_at_utc) FROM date_options o WHERE o.night_id = n.id AND o.starts_at_utc > ?3) AS next_option,
-       (SELECT MAX(o.starts_at_utc) FROM date_options o WHERE o.night_id = n.id) AS last_option
+       (SELECT MAX(o.starts_at_utc) FROM date_options o WHERE o.night_id = n.id) AS last_option,
+       EXISTS (SELECT 1 FROM date_answers a WHERE a.night_id = n.id AND a.player_id = m.player_id) AS answered_any
      FROM memberships m
      JOIN groups g ON g.id = m.group_id JOIN nights n ON n.group_id = m.group_id
      ${OWN_REPLY}
@@ -242,7 +243,7 @@ nights.get('/nights', requirePlayer, async c => {
        AND (n.starts_at_utc IS NULL OR ${past ? 'n.starts_at_utc < ?3' : 'n.starts_at_utc >= ?2'})`,
   )
     .bind(c.var.player.id, certainlyPastBefore(at), at.toISOString())
-    .all<SummaryRow & { tz: string; next_option: string | null; last_option: string | null }>()
+    .all<SummaryRow & { tz: string; next_option: string | null; last_option: string | null; answered_any: number }>()
   const placed = results.flatMap(row => {
     const isPast =
       row.starts_at_utc === null
@@ -252,7 +253,13 @@ nights.get('/nights', requirePlayer, async c => {
     return isPast === past ? [{ row, when }] : []
   })
   placed.sort((a, b) => (past ? b.when.localeCompare(a.when) : a.when.localeCompare(b.when)) || a.row.id.localeCompare(b.row.id))
-  return c.json(placed.map(({ row }) => summary(row)) satisfies NightSummary[])
+  return c.json(
+    placed.map(({ row }) =>
+      row.starts_at_utc === null
+        ? { ...summary(row), earliestOptionAt: row.next_option, answeredAnyDate: row.answered_any === 1 }
+        : summary(row),
+    ) satisfies NightSummary[],
+  )
 })
 
 /**
