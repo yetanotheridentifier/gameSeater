@@ -131,7 +131,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
           ? await api.getNight({ id, secret }, current.id).catch(() => null)
           : null
       if (now) setNight(now)
-      setReplyFailed(now?.canSuggest !== false)
+      setReplyFailed(now?.canRespond !== false)
     }
     setReplying(null)
   }
@@ -199,7 +199,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
             Copied. Paste it into your group chat.
           </div>
         )}
-        {night.canSuggest && (
+        {night.canRespond && (
           <AttendanceControl value={replying ?? night.myAttendance} onSelect={attendance => reply(attendance, night)} />
         )}
         {replyFailed && (
@@ -248,7 +248,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
         )}
         <Games night={night} player={player} api={api} onChanged={setNight} onRankGame={rank => setOver({ rank })} />
       </div>
-      {(night.canSuggest || locked) && (
+      {(night.canRespond || locked) && (
         <div className="border-t border-separator bg-surface px-4 py-2">
           <button
             type="button"

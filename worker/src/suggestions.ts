@@ -66,7 +66,9 @@ suggestions.post('/nights/:nightId/suggestions', requirePlayer, requireNight, as
       `INSERT INTO suggestions
          (id, night_id, name, name_key, preferred_players, min_players, max_players, suggested_by, created_at)
        SELECT ?, n.id, ?, ?, ?, ?, ?, ?, ? FROM nights n
-       WHERE n.id = ? AND (n.status = 'open' OR (n.status = 'finding_date' AND EXISTS (
+       WHERE n.id = ? AND ((n.status = 'open' AND EXISTS (
+           SELECT 1 FROM responses r WHERE r.night_id = n.id AND r.player_id = ? AND r.attendance = 'yes'))
+         OR (n.status = 'finding_date' AND EXISTS (
            SELECT 1 FROM date_answers a WHERE a.night_id = n.id AND a.player_id = ? AND a.answer = 'yes')))
          AND (SELECT COUNT(*) FROM suggestions s WHERE s.night_id = n.id AND s.withdrawn_at IS NULL) < ?
        ON CONFLICT DO NOTHING`,
@@ -81,6 +83,7 @@ suggestions.post('/nights/:nightId/suggestions', requirePlayer, requireNight, as
       c.var.player.id,
       now(),
       night.id,
+      c.var.player.id,
       c.var.player.id,
       API_LIMITS.suggestionsPerNight,
     )

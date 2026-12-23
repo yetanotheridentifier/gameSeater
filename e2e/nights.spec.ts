@@ -49,6 +49,7 @@ test.describe('on a small phone', () => {
     await page.getByRole('button', { name: 'New night' }).click()
     await page.getByLabel('Location').fill("Jim's")
     await page.getByRole('button', { name: 'Create' }).click()
+    await page.getByRole('button', { name: 'Yes' }).click() // only a Yes suggests
 
     await page.getByRole('button', { name: 'Suggest a game' }).click()
     await page.getByLabel('Game', { exact: true }).fill('Brass: Birmingham')
@@ -101,6 +102,7 @@ test.describe('on a small phone', () => {
     await page.getByRole('button', { name: 'New night' }).click()
     await page.getByLabel('Location').fill("Jim's")
     await page.getByRole('button', { name: 'Create' }).click()
+    await page.getByRole('button', { name: 'Yes' }).click() // only a Yes suggests
 
     await page.getByRole('button', { name: 'Suggest a game' }).click()
     const name = page.getByLabel('Game', { exact: true })
@@ -135,6 +137,7 @@ test.describe('on a small phone', () => {
     await page.getByRole('button', { name: 'New night' }).click()
     await page.getByLabel('Location').fill("Jim's")
     await page.getByRole('button', { name: 'Create' }).click()
+    await page.getByRole('button', { name: 'Yes' }).click() // only a Yes suggests
     await page.getByRole('button', { name: 'Suggest a game' }).click()
     for (const name of ['Fewer min', 'More min', 'Fewer best', 'More best', 'Fewer max', 'More max']) {
       const { x, y, width, height } = await box(page.getByRole('button', { name }))

@@ -81,7 +81,7 @@ function fakeApi(shown: Night) {
     suggestGame: vi.fn<NightsApi['suggestGame']>(async () => shown),
     editGame: vi.fn<NightsApi['editGame']>(async () => shown),
     withdrawGame: vi.fn<NightsApi['withdrawGame']>(async () => shown),
-    getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => ({ attendance: null, ranking: [] })),
+    getMyResponse: vi.fn<NightsApi['getMyResponse']>(async () => ({ attendance: 'yes', ranking: [] })),
     saveMyResponse: vi.fn<NightsApi['saveMyResponse']>(async () => shown),
     ...planCalls(),
   }
@@ -131,14 +131,36 @@ describe('the games on a night (S6)', () => {
   })
 
   it('offers nothing to suggest or edit once the night takes no more games', async () => {
-    await open(night([brass, { ...cascadia, canEdit: false }], { status: 'locked', canSuggest: false }))
+    await open(night([brass, { ...cascadia, canEdit: false }], { status: 'locked', canSuggest: false, canRespond: false }))
     expect(screen.getAllByRole('listitem')).toHaveLength(2)
     expect(screen.queryByRole('button', { name: /Suggest|Cascadia/ })).toBeNull()
     cleanup()
 
-    await open(night([], { canSuggest: false }))
+    await open(night([], { canSuggest: false, canRespond: false }))
     expect(screen.getByText('No games were suggested.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Suggest/ })).toBeNull()
+  })
+})
+
+describe('who may suggest', () => {
+  it('tells a player who has not said Yes what to answer, and offers no way to suggest', async () => {
+    await open(night([brass], { myAttendance: 'maybe', canSuggest: false }))
+    expect(screen.getByText('Answer Yes to suggest a game.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Suggest/ })).toBeNull()
+    cleanup()
+
+    await open(night([], { canSuggest: false }))
+    expect(screen.getByText('Answer Yes to suggest a game.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Suggest/ })).toBeNull()
+    cleanup()
+
+    await open(night([brass]))
+    expect(screen.queryByText('Answer Yes to suggest a game.')).toBeNull()
+  })
+
+  it('says nothing of it once the night takes no more games', async () => {
+    await open(night([brass], { status: 'locked', canSuggest: false, canRespond: false }))
+    expect(screen.queryByText('Answer Yes to suggest a game.')).toBeNull()
   })
 })
 
@@ -344,7 +366,7 @@ describe('a group admin and other players’ games', () => {
   })
 
   it('is offered nothing once the night takes no more games', async () => {
-    await open(night([brass], { ...admin, status: 'locked', canSuggest: false }))
+    await open(night([brass], { ...admin, status: 'locked', canSuggest: false, canRespond: false }))
     expect(within(screen.getByRole('listitem')).queryByRole('button')).toBeNull()
   })
 

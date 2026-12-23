@@ -121,7 +121,7 @@ export async function fakeWorker(
             : [],
       declined: attendance === 'no' ? 1 : 0,
       canRespond: open,
-      canSuggest: open,
+      canSuggest: open && attendance === 'yes',
       dateOptions: [],
       canEdit: manages && status !== 'cancelled',
       canPlan: manages && status !== 'cancelled',
@@ -167,7 +167,8 @@ export async function fakeWorker(
       if (request.method() === 'GET') return route.fulfill(json(200, response))
       const saved = request.postDataJSON() as SavedResponse
       if (!saved.ranking.every(({ gameId }) => games.has(gameId))) return route.fulfill(json(409, { error: 'game-gone' }))
-      response = saved
+      // Like the Worker, a No holds no ranking.
+      response = saved.attendance === 'no' ? { ...saved, ranking: [] } : saved
       return route.fulfill(json(200, detail(id)))
     }
     if (pathname.endsWith('/suggestions')) {

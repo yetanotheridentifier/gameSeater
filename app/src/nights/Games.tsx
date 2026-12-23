@@ -20,6 +20,8 @@ type Props = {
   onRankGame: (gameId: string) => void
 }
 
+const ASK_YES = 'Answer Yes to suggest a game.'
+
 /** The night's games (S6), and the sheets that suggest, edit and withdraw one (S8). */
 export default function Games({ night, player, api, onChanged, onRankGame }: Props) {
   const { id, secret } = player
@@ -27,7 +29,9 @@ export default function Games({ night, player, api, onChanged, onRankGame }: Pro
   const [form, setForm] = useState<'new' | Suggestion | null>(null)
   const games = night.suggestions
   // Whoever can delete the night is a group admin, who may withdraw any game while the night takes them.
-  const canRemove = night.canDelete && night.canSuggest
+  const canRemove = night.canDelete && night.canRespond
+  // Only a Yes suggests (FR-GS-1): a Maybe, a No or no answer is told what to answer.
+  const askYes = night.canRespond && !night.canSuggest
 
   /** Saves a change and shows the night it leaves. A refusal means the night moved on, so shows that. */
   async function change(save: () => Promise<Night>) {
@@ -57,6 +61,7 @@ export default function Games({ night, player, api, onChanged, onRankGame }: Pro
         <>
           <div className="flex items-center justify-between pr-2 pl-4">
             <h3 className="text-footnote tracking-[0.02em] text-ink-muted uppercase">{`Games · ${games.length}`}</h3>
+            {askYes && <p className="min-w-0 py-2 pl-2 text-right text-footnote text-ink-muted">{ASK_YES}</p>}
             {night.canSuggest && (
               <button
                 type="button"
@@ -87,7 +92,10 @@ export default function Games({ night, player, api, onChanged, onRankGame }: Pro
           onAction={() => setForm('new')}
         />
       ) : (
-        <p className="m-auto text-body text-ink-muted">No games were suggested.</p>
+        <div className="m-auto flex flex-col gap-1 px-4 text-center text-body text-ink-muted">
+          <p>No games were suggested.</p>
+          {askYes && <p className="text-footnote">{ASK_YES}</p>}
+        </div>
       )}
       {form === 'new' && (
         <GameForm

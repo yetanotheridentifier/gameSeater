@@ -107,13 +107,22 @@ export async function createNight(
   return id
 }
 
-/** A game on the night for 4 players, suggested by `suggester`, a member; answers its ID. */
+/**
+ * A game on the night for 4 players, suggested by `suggester`, a member; answers its ID. Only a Yes may
+ * suggest (FR-GS-1), so a suggester who has not said Yes is made one first, keeping their ranking.
+ */
 export async function createSuggestion(
   fetch: TestWorker['fetch'],
   suggester: Player,
   nightId: string,
   name = 'Catan',
 ): Promise<string> {
+  const mine = await send(fetch, 'GET', `/nights/${nightId}/my-response`, suggester)
+  const { attendance, ranking } = (await mine.json()) as { attendance: string | null; ranking: unknown[] }
+  if (attendance !== 'yes') {
+    const said = await send(fetch, 'PUT', `/nights/${nightId}/my-response`, suggester, { attendance: 'yes', ranking })
+    if (said.status !== 200) throw new Error(`saying Yes for a test suggester gave ${said.status}`)
+  }
   const id = crypto.randomUUID()
   const response = await send(fetch, 'POST', `/nights/${nightId}/suggestions`, suggester, { id, name, preferredPlayers: 4 })
   if (response.status !== 201) throw new Error(`creating a test suggestion gave ${response.status}`)

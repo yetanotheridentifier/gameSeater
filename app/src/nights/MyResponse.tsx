@@ -104,7 +104,7 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
     if (now.status === 'cancelled') return onClose(now)
     setNight(now)
     setSaved({ ...saved, ranking: saved.ranking.filter(onNight(now)) })
-    if (!now.canSuggest) {
+    if (!now.canRespond) {
       return setProblem({ text: "Your changes weren't saved.", retry: false })
     }
     const gone = ranking.filter(ranked => !onNight(now)(ranked))
@@ -158,7 +158,7 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
     </div>
   )
 
-  if (!night.canSuggest) {
+  if (!night.canRespond) {
     return (
       <div data-full-screen className="flex h-full flex-col">
         <ScreenHeader title="My response" onBack={() => onClose(night)} />
@@ -186,7 +186,12 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
             </p>
           )}
         </div>
-        {attendance === 'no' ? (
+        {attendance === null ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-ink-muted">
+            <Help size={40} />
+            <p className="text-body">Choose Yes or Maybe to rank games.</p>
+          </div>
+        ) : attendance === 'no' ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-ink-muted">
             <Cross size={40} />
             <p className="text-body">You&apos;re not coming. You can change this until responses are locked.</p>
@@ -211,12 +216,8 @@ export default function MyResponse({ player, nightId, api, foundId, onClose }: P
         </button>
       </div>
       {leaving && (
-        <ActionSheet
-          title="Save your changes?"
-          {...(attendance ? {} : { text: CHOOSE })}
-          onCancel={() => setLeaving(false)}
-        >
-          <button type="button" className={sheetAction('accent')} disabled={!attendance} onClick={() => save(night)}>
+        <ActionSheet title="Save your changes?" onCancel={() => setLeaving(false)}>
+          <button type="button" className={sheetAction('accent')} onClick={() => save(night)}>
             Save
           </button>
           <button type="button" className={sheetAction('warning')} onClick={() => onClose(night)}>

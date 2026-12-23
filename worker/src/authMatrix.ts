@@ -250,11 +250,13 @@ export const matrix: readonly MatrixRow[] = [
     expect: { anonymous: 401, nonMember: 404, member: 403, organiser: 403, admin: 204, removedMember: 404 },
   },
   {
-    // Any member suggests a game (FR-GS-1).
+    // Any member who has said Yes suggests a game (FR-GS-1); sayYes makes each caller one, and
+    // suggestions.test.ts has a Maybe, a No and an unanswered member refused.
     method: 'POST',
     path: '/nights/:nightId/suggestions',
     access: 'members',
     expect: { ...everyone(201), anonymous: 401, nonMember: 404, removedMember: 404 },
+    before: sayYes,
     request: () => ({ body: { id: crypto.randomUUID(), name: 'Wingspan', preferredPlayers: 4 } }),
   },
   {
@@ -365,6 +367,15 @@ async function findADate({ harness }: CallerContext, { params }: CallerIdentity)
       at,
     ),
   ])
+}
+
+/** The caller says Yes to the night in the path. A caller who is no member is refused, and no matter. */
+async function sayYes({ fetch }: CallerContext, { headers, params }: CallerIdentity): Promise<void> {
+  await fetch(`/nights/${params.nightId}/my-response`, {
+    method: 'PUT',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attendance: 'yes', ranking: [] }),
+  })
 }
 
 /** Three new members say Yes to the night in the path, enough for its game, and then it is locked. */
