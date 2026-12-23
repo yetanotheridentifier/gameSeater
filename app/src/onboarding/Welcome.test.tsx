@@ -100,7 +100,8 @@ describe('Welcome (S1)', () => {
     expect(nameField().value).toBe('Sam K')
     expect(loadPlayer()?.registered).toBe(false)
     // A token is spent once checked, so the widget is asked for another.
-    expect(turnstile.api.reset).toHaveBeenCalledWith('widget-1')
+    // The reset is an effect that runs after the toast renders, so it is awaited, not assumed.
+    await waitFor(() => expect(turnstile.api.reset).toHaveBeenCalledWith('widget-1'))
 
     await ready()
     fireEvent.click(continueButton())
