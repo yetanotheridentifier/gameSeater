@@ -21,7 +21,9 @@ test('an organiser makes a poll, answers it on Your dates before anyone else, th
   ] as const) {
     await page.getByRole('button', { name: 'Add date' }).click()
     await page.getByLabel('Date', { exact: true }).fill(date)
-    await page.getByLabel('Start').fill(time)
+    const [hour = '', minute = ''] = time.split(':')
+    await page.getByLabel('Start hour').selectOption(hour)
+    await page.getByLabel('Start minute').selectOption(minute)
     await page.getByRole('button', { name: 'Add', exact: true }).click()
   }
   await page.getByRole('button', { name: 'Create' }).click()

@@ -183,20 +183,13 @@ export default function NightForm({
               }}
             />
           </PickerRow>
-          <PickerRow icon={<Clock size={20} />} label="Start" value={shown?.time ?? ''}>
-            <input
-              type="time"
-              aria-label="Start"
-              required
-              value={time}
-              className={picker}
-              onClick={openPicker}
-              onChange={event => {
-                setTime(event.target.value)
-                setNow(Date.now())
-              }}
-            />
-          </PickerRow>
+          <TimeRow
+            value={time}
+            onChange={value => {
+              setTime(value)
+              setNow(Date.now())
+            }}
+          />
         </div>
         )}
         {passed && !finding && (
@@ -288,6 +281,65 @@ function PickerRow({
   )
 }
 
+const HOURS = Array.from({ length: 24 }, (_, i) => pad(i))
+const MINUTES = Array.from({ length: 12 }, (_, i) => pad(i * 5))
+
+const timeSelect =
+  'h-touch-min rounded-sm bg-separator/45 px-3 text-body text-accent focus-visible:outline-2 focus-visible:outline-focus'
+
+/**
+ * The start of a night as an hour (00 to 23) and a minute in steps of 5, 24-hour (NFR-12). Two selects, not
+ * a time input, because iOS Safari ignores `step` on a time input (WebKit bug 215090). A start that is
+ * already off the 5-minute marks, such as an existing night's, shows its own minute as an extra option for
+ * as long as it is the chosen one; picking another minute moves it onto a mark.
+ */
+function TimeRow({ value, onChange }: { value: string; onChange: (time: string) => void }) {
+  const labelId = useId()
+  const [hour = '', minute = ''] = value.split(':')
+  const minutes = MINUTES.includes(minute) || minute === '' ? MINUTES : [...MINUTES, minute].sort()
+  return (
+    <div className="relative flex min-h-13 items-center gap-3 border-b border-separator px-4 py-2 last:border-b-0">
+      <span aria-hidden="true" className="text-ink-muted">
+        <Clock size={20} />
+      </span>
+      <span id={labelId} className="flex-1 text-body text-ink">
+        Start
+      </span>
+      <div role="group" aria-labelledby={labelId} className="flex items-center gap-1">
+        <select
+          aria-label="Start hour"
+          required
+          value={hour}
+          className={timeSelect}
+          onChange={event => onChange(`${event.target.value}:${minute}`)}
+        >
+          {HOURS.map(h => (
+            <option key={h} value={h}>
+              {h}
+            </option>
+          ))}
+        </select>
+        <span aria-hidden="true" className="text-body text-ink-muted">
+          :
+        </span>
+        <select
+          aria-label="Start minute"
+          required
+          value={minute}
+          className={timeSelect}
+          onChange={event => onChange(`${hour}:${event.target.value}`)}
+        >
+          {minutes.map(m => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  )
+}
+
 /**
  * The dates of a night finding a date (FR-DP-1, FR-DP-5), soonest first: each can be removed, and one is
  * added at a time with the phone's own pickers. An option is never edited in place, so an answer never
@@ -336,17 +388,7 @@ function DateList({ dates, onChange }: { dates: DateChoice[]; onChange: (dates: 
                 onChange={event => setAdding({ ...adding, date: event.target.value, now: Date.now() })}
               />
             </PickerRow>
-            <PickerRow icon={<Clock size={20} />} label="Start" value={shown?.time ?? ''}>
-              <input
-                type="time"
-                aria-label="Start"
-                required
-                value={adding.time}
-                className={picker}
-                onClick={openPicker}
-                onChange={event => setAdding({ ...adding, time: event.target.value, now: Date.now() })}
-              />
-            </PickerRow>
+            <TimeRow value={adding.time} onChange={time => setAdding({ ...adding, time, now: Date.now() })} />
             <div className="flex">
               <button type="button" className={addAction} onClick={() => setAdding(null)}>
                 Cancel date

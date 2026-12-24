@@ -119,6 +119,12 @@ type FakeApi = ReturnType<typeof fakeApi>
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
 const press = (name: string | RegExp) => fireEvent.click(button(name))
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+/** Sets the Start picker, which is an hour and a minute. */
+const typeStart = (time: string) => {
+  const [hour = '', minute = ''] = time.split(':')
+  type('Start hour', hour)
+  type('Start minute', minute)
+}
 
 async function openNight(api: FakeApi, dates = 3) {
   render(<Nights player={me} api={api} openNightId={NIGHT} />)
@@ -382,7 +388,7 @@ describe('New night, Find a date (S7, FR-DP-1)', () => {
   const addDate = (date: string, time: string) => {
     press('Add date')
     type('Date', date)
-    type('Start', time)
+    typeStart(time)
     press('Add')
   }
 
@@ -394,7 +400,7 @@ describe('New night, Find a date (S7, FR-DP-1)', () => {
     expect(screen.getByText('Dates · 0')).toBeTruthy()
     expect(screen.getByText("Optional until the date is picked. Don't enter a home address.")).toBeTruthy()
     fireEvent.click(screen.getByRole('radio', { name: 'Set a date' }))
-    expect(screen.getByLabelText('Start')).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Start' })).toBeTruthy()
   })
 
   it('creates a night with 2 to 8 dates, soonest first, and a location only if given', async () => {
@@ -437,7 +443,7 @@ describe('New night, Find a date (S7, FR-DP-1)', () => {
     addDate('2099-01-08', '19:00')
     press('Add date')
     type('Date', '2099-01-08')
-    type('Start', '19:00')
+    typeStart('19:00')
     expect(screen.getByText('That date is already in the list.')).toBeTruthy()
     expect(button('Add').disabled).toBe(true)
     type('Date', '2020-01-08')
@@ -475,7 +481,7 @@ describe('Edit night while finding a date (S7, FR-DP-5)', () => {
     press('Remove Fri 9 Jan, 19:30')
     press('Add date')
     type('Date', '2099-01-12')
-    type('Start', '18:00')
+    typeStart('18:00')
     press('Add')
     press('Save')
     await waitFor(() => expect(api.replaceDateOptions).toHaveBeenCalled())
