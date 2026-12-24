@@ -93,6 +93,15 @@ type FakeApi = ReturnType<typeof fakeApi>
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const select = (label: string) => screen.getByLabelText(label) as HTMLSelectElement
+const optionValues = (label: string) => Array.from(select(label).options).map(option => option.value)
+/** The Start picker is an hour and a minute, so a phone that ignores `step` still offers 5-minute times. */
+const typeStart = (time: string) => {
+  const [hour = '', minute = ''] = time.split(':')
+  type('Start hour', hour)
+  type('Start minute', minute)
+}
+const FIVES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0'))
 
 describe('Nights (S5)', () => {
   it('lists upcoming nights as the server orders them, each with its day, group, time and place', async () => {
@@ -185,10 +194,11 @@ describe('New night (S7)', () => {
     expect(button('Create').disabled).toBe(true)
     type('Group', THURSDAY)
     type('Date', '2099-01-08')
-    type('Start', '19:30')
+    typeStart('19:30')
     type('Location', ' The Dice Box ')
     expect(screen.getByText('Thu 8 Jan')).toBeTruthy()
-    expect(screen.getByText('19:30')).toBeTruthy()
+    expect(select('Start hour').value).toBe('19')
+    expect(select('Start minute').value).toBe('30')
     fireEvent.click(button('Create'))
     expect(await screen.findByRole('heading', { level: 1, name: 'Thursday Games' })).toBeTruthy()
     expect(api.createNight).toHaveBeenCalledWith(credentials, THURSDAY, {
@@ -202,9 +212,24 @@ describe('New night (S7)', () => {
   it('starts on a date and time that are still to come, at 19:00', async () => {
     await openForm(fakeApi())
     const date = (screen.getByLabelText('Date') as HTMLInputElement).value
-    const time = (screen.getByLabelText('Start') as HTMLInputElement).value
+    const time = `${select('Start hour').value}:${select('Start minute').value}`
     expect(time).toBe('19:00')
     expect(new Date(`${date}T${time}`).getTime()).toBeGreaterThan(Date.now())
+  })
+
+  it('offers the start as hours 00 to 23 and minutes in steps of 5, labelled for a screen reader', async () => {
+    await openForm(fakeApi())
+    expect(screen.getByRole('group', { name: 'Start' })).toBeTruthy()
+    expect(optionValues('Start hour')).toEqual(Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')))
+    expect(optionValues('Start minute')).toEqual(FIVES)
+  })
+
+  it('offers each Find a date option the same 5-minute start', async () => {
+    await openForm(fakeApi())
+    fireEvent.click(screen.getByRole('radio', { name: 'Find a date' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add date' }))
+    expect(optionValues('Start minute')).toEqual(FIVES)
+    expect(optionValues('Start hour')).toHaveLength(24)
   })
 
   it('advises against a home address, and offers the group’s past locations as you type', async () => {
@@ -289,7 +314,8 @@ describe('Night (S6)', () => {
     expect(screen.getByRole('dialog', { name: 'Edit night' })).toBeTruthy()
     expect(screen.queryByLabelText('Group')).toBeNull()
     expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2099-01-08')
-    expect((screen.getByLabelText('Start') as HTMLInputElement).value).toBe('19:00')
+    expect(select('Start hour').value).toBe('19')
+    expect(select('Start minute').value).toBe('00')
     expect(button('Save').disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Delete night' })).toBeNull()
     type('Location', "Jim's")
@@ -297,6 +323,37 @@ describe('Night (S6)', () => {
     expect(await screen.findByText("Jim's")).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(api.editNight).toHaveBeenCalledWith(credentials, NIGHT, { startsAt: thursday.startsAt, location: "Jim's" })
+  })
+
+  it('shows an existing start that is not on a 5-minute mark, keeps it when unchanged, and drops it once another minute is chosen', async () => {
+    const api = fakeApi()
+    const odd = new Date(2099, 0, 8, 19, 7).toISOString()
+    api.getNight.mockResolvedValue(seen({ canEdit: true, startsAt: odd }))
+    render(<Nights player={me} api={api} openNightId={NIGHT} />)
+    await screen.findByText('Thu 8 Jan · 19:07')
+    fireEvent.click(button('Edit night'))
+    expect(select('Start minute').value).toBe('07')
+    expect(optionValues('Start minute')).toEqual(['00', '05', '07', '10', ...FIVES.slice(3)])
+    type('Location', "Jim's")
+    fireEvent.click(button('Save'))
+    await waitFor(() => expect(api.editNight).toHaveBeenCalledWith(credentials, NIGHT, { startsAt: odd, location: "Jim's" }))
+  })
+
+  it('moves an off-mark start to the chosen 5-minute mark and no longer offers the old minute', async () => {
+    const api = fakeApi()
+    api.getNight.mockResolvedValue(seen({ canEdit: true, startsAt: new Date(2099, 0, 8, 19, 7).toISOString() }))
+    render(<Nights player={me} api={api} openNightId={NIGHT} />)
+    await screen.findByText('Thu 8 Jan · 19:07')
+    fireEvent.click(button('Edit night'))
+    type('Start minute', '10')
+    expect(optionValues('Start minute')).toEqual(FIVES)
+    fireEvent.click(button('Save'))
+    await waitFor(() =>
+      expect(api.editNight).toHaveBeenCalledWith(credentials, NIGHT, {
+        startsAt: new Date(2099, 0, 8, 19, 10).toISOString(),
+        location: 'The Dice Box',
+      }),
+    )
   })
 
   it('cancels after asking, and then shows the night as cancelled with nothing to do', async () => {
