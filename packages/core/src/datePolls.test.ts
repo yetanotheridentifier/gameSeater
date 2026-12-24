@@ -179,6 +179,70 @@ describe('dateOptionTallies', () => {
     const answers = [answer(cat, 1, 'yes'), answer(dan, 1, 'yes'), answer(ann, 1, 'maybe')]
     expect(dateOptionTallies(two, answers, [game(ann, 2, 2)], ann)[0]!.enough).toBe(false)
   })
+
+  describe('I can host', () => {
+    const host = (player: string, option: number, displayName: string): TallyAnswer => ({
+      ...answer(player, option, 'yes'),
+      canHost: true,
+      displayName,
+    })
+    const answers = [host(ann, 1, 'Ann P'), host(ben, 1, 'Ben K'), answer(cat, 1, 'maybe'), host(cat, 2, 'Cat D')]
+
+    it('says nothing of hosts while the poll has I can host off', () => {
+      const [first] = dateOptionTallies(two, answers, [], ann)
+      expect(first).not.toHaveProperty('hosts')
+      expect(first).not.toHaveProperty('myHost')
+      expect(first).not.toHaveProperty('hostNames')
+    })
+
+    it('counts the hosts of each option, with the viewer’s own tick, and no names', () => {
+      const seen = dateOptionTallies(two, answers, [], ann, { hosting: true, showHosts: false })
+      expect(seen.map(({ hosts, myHost }) => ({ hosts, myHost }))).toEqual([
+        { hosts: 2, myHost: true },
+        { hosts: 1, myHost: false },
+      ])
+      for (const option of seen) expect(option).not.toHaveProperty('hostNames')
+    })
+
+    it('names the hosts of each option, in the order given, to whoever may see them', () => {
+      const seen = dateOptionTallies(two, answers, [], dan, { hosting: true, showHosts: true })
+      expect(seen.map(({ hostNames }) => hostNames)).toEqual([['Ann P', 'Ben K'], ['Cat D']])
+    })
+  })
+})
+
+describe('I can host in the request bodies', () => {
+  const body = { id: id(100), timeZone: 'Europe/London', dateOptions: options(2) }
+
+  it('lets a new poll turn I can host on or off, and leaves it off when not said', () => {
+    expect(createNightBodySchema.parse({ ...body, hosting: true })).toEqual({ ...body, hosting: true })
+    expect(createNightBodySchema.parse({ ...body, hosting: false })).toEqual({ ...body, hosting: false })
+    expect(createNightBodySchema.parse(body)).not.toHaveProperty('hosting')
+  })
+
+  it('has no I can host on a night with a date', () => {
+    const dated = { id: id(100), startsAt: day(9), timeZone: 'Europe/London', location: 'Home', hosting: true }
+    expect(createNightBodySchema.safeParse(dated).success).toBe(false)
+  })
+
+  it('lets Edit poll turn it on or off alone', () => {
+    for (const hosting of [true, false]) expect(updateNightBodySchema.parse({ hosting })).toEqual({ hosting })
+    expect(updateNightBodySchema.safeParse({ hosting: 'yes' }).success).toBe(false)
+  })
+
+  it('takes I can host beside a Yes or a Maybe', () => {
+    const answers = [
+      { optionId: id(1), answer: 'yes', canHost: true },
+      { optionId: id(2), answer: 'maybe', canHost: true },
+      { optionId: id(3), answer: 'no', canHost: false },
+    ]
+    expect(saveDateAnswersBodySchema.parse({ answers, best: null })).toEqual({ answers, best: null })
+  })
+
+  it('refuses I can host beside a No', () => {
+    const answers = [{ optionId: id(1), answer: 'no', canHost: true }]
+    expect(saveDateAnswersBodySchema.safeParse({ answers, best: null }).success).toBe(false)
+  })
 })
 
 describe('everyOptionPassed', () => {

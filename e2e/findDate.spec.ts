@@ -87,3 +87,39 @@ test('a night finding a date shows in the list by its number of dates, and a mem
   await expect(page.getByRole('button', { name: /Thursday Games/ })).toContainText('2 dates')
   await expect(page.getByRole('button', { name: /Thursday Games/ })).toContainText('Find a date')
 })
+
+test('an organiser turns on I can host, offers to host a date, and picking them fills the location', async ({ page }) => {
+  const { requests } = await fakeWorker(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'New night' }).click()
+  await page.getByRole('radio', { name: 'Find a date' }).click()
+  for (const date of ['2099-07-08', '2099-07-09']) {
+    await page.getByRole('button', { name: 'Add date' }).click()
+    await page.getByLabel('Date', { exact: true }).fill(date)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+  }
+  await page.getByRole('checkbox', { name: 'I can host' }).check()
+  await page.getByRole('button', { name: 'Create' }).click()
+  await expect(page.getByText('Dates · 2')).toBeVisible()
+  const created = requests.find(request => request.url().endsWith(`/groups/${GROUP_ID}/nights`))
+  expect(created?.postDataJSON()).toMatchObject({ hosting: true })
+
+  // The tick is there only beside a Yes or Maybe.
+  await page.getByRole('button', { name: 'Your dates' }).click()
+  const first = page.getByRole('group', { name: /^Wed 8 Jul/ })
+  await expect(first.getByRole('checkbox', { name: 'I can host' })).toHaveCount(0)
+  await first.getByRole('button', { name: 'Yes' }).click()
+  await first.getByRole('checkbox', { name: 'I can host' }).check()
+  await page.getByRole('button', { name: 'Save' }).click()
+  const dates = page.getByRole('list', { name: 'Dates' }).getByRole('listitem')
+  await expect(dates.first()).toContainText('1 can host')
+  await expect(dates.first()).toContainText('Can host: Jim B')
+
+  await page.getByRole('button', { name: /^Pick Wed 8 Jul/ }).click()
+  await page.getByRole('radio', { name: 'Jim B' }).click()
+  await expect(page.getByLabel('Location')).toHaveValue("Jim B's")
+  await page.getByRole('button', { name: 'Pick', exact: true }).click()
+  await expect(page.getByText('Dates · 2')).toHaveCount(0)
+  const picked = requests.find(request => request.url().endsWith('/pick-date'))
+  expect(picked?.postDataJSON()).toMatchObject({ location: "Jim B's" })
+})

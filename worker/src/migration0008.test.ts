@@ -1,8 +1,5 @@
-import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createTestHarness, type TestHarness } from 'wrangler'
+import { migrationHarness, type MigrationHarness } from './migrationHarness.ts'
 
 /**
  * Migration 0008 rebuilds the night tables to give nights a status for finding a date. SQLite cannot
@@ -11,10 +8,7 @@ import { createTestHarness, type TestHarness } from 'wrangler'
  * night with a game, a response, a ranking and a plan, then applies 0008 and checks every row came
  * through and every reference still holds.
  */
-const MIGRATIONS = new URL('../migrations/', import.meta.url).pathname
-
-let dir: string
-let harness: TestHarness
+let migration: MigrationHarness
 let db: D1Database
 
 const at = '2026-12-01T19:00:00.000Z'
@@ -39,26 +33,8 @@ async function nightRows() {
 }
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'gameseater-0008-'))
-  const migrations = join(dir, 'migrations')
-  await mkdir(migrations)
-  const files = (await readdir(MIGRATIONS)).filter(file => file.endsWith('.sql')).sort()
-  for (const file of files.filter(name => name < '0008')) await copyFile(join(MIGRATIONS, file), join(migrations, file))
-  const config = join(dir, 'wrangler.json')
-  await writeFile(
-    config,
-    JSON.stringify({
-      name: 'gameseater-migration-test',
-      main: new URL('./index.ts', import.meta.url).pathname,
-      compatibility_date: '2026-12-08',
-      d1_databases: [{ binding: 'DB', database_name: 'migration-test', database_id: 'local', migrations_dir: migrations }],
-    }),
-  )
-  harness = createTestHarness({ workers: [{ configPath: config, secrets: { TURNSTILE_SECRET_KEY: 'unused' } }] })
-  await harness.listen()
-  const worker = harness.getWorker<Env>()
-  await worker.applyD1Migrations('DB')
-  db = (await worker.getEnv()).DB
+  migration = await migrationHarness('0008')
+  db = migration.db
 
   await db.batch([
     db
@@ -100,16 +76,14 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await harness?.close()
-  await rm(dir, { recursive: true, force: true })
+  await migration?.close()
 })
 
 describe('migration 0008', () => {
   it('keeps every night, game, response, ranking and plan as it was', async () => {
     const before = await nightRows()
     expect(before.nights).toHaveLength(1)
-    await copyFile(join(MIGRATIONS, '0008_date_polls.sql'), join(dir, 'migrations', '0008_date_polls.sql'))
-    await harness.getWorker<Env>().applyD1Migrations('DB')
+    await migration.apply()
 
     expect(await nightRows()).toEqual(before)
     expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([])

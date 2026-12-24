@@ -188,8 +188,10 @@ current join code and an unused creation code of its own:
 | `PATCH /nights/:nightId` (lock) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `PATCH /nights/:nightId` (unlock) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `PATCH /nights/:nightId` (cancel while finding a date) | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `PATCH /nights/:nightId` (I can host while finding a date) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `PUT /nights/:nightId/date-options` | members | 401 | 404 | 403 | 200 | 200 | 404 |
-| `PUT /nights/:nightId/my-date-answers` | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `PUT /nights/:nightId/my-date-answers` (answer) | members | 401 | 404 | 200 | 200 | 200 | 404 |
+| `PUT /nights/:nightId/my-date-answers` (I can host) | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `POST /nights/:nightId/pick-date` | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `DELETE /nights/:nightId` | members | 401 | 404 | 403 | 403 | 204 | 404 |
 | `POST /nights/:nightId/suggestions` | members | 401 | 404 | 201 | 201 | 201 | 404 |
@@ -236,6 +238,14 @@ option how many said Yes and Maybe and how many marked it Best for me, and their
 `my-date-answers` takes no player ID either. `worker/src/datePolls.test.ts` reads the night as another
 member and finds no name of anyone who answered. As with rankings, a count of 1 in a small group can
 give an answer away.
+
+**Who can host is named only to whoever picks** (FR-DP-10). While a poll takes I can host, every member
+sees per option how many can host, and whether they are one; only the night's organiser and the group's
+admins get the names (`hostNames`), since they choose the venue. `dateOptionTallies` adds the names only
+when the Worker asks it to, which it does for those two roles alone. `worker/src/datePolls.test.ts`
+reads the night, the answer to a save and the night list as plain members and finds no host's name, and
+reads the night as the organiser and as an admin and finds them. A host's name in the location after a
+pick is what the organiser chose to write there, as any location is.
 
 **Members see a published plan, never how it was made** (FR-TP-7, `architecture.md`, Table plans). The plan
 endpoint for members builds its answer from named fields, so no rank, pick, score, player ID or draft can

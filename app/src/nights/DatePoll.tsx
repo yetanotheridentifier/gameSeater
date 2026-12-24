@@ -35,8 +35,56 @@ function EnoughMark() {
 }
 
 /**
+ * A real checkbox drawn as the Can teach box (FR-RP-4), with its label beside it and a 48 px hit area: I can
+ * host on a date (FR-DP-10), and the poll's own I can host setting.
+ */
+export function CheckRow({
+  label,
+  checked,
+  onChange,
+  hint,
+}: {
+  label: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+  hint?: string
+}) {
+  const labelId = useId()
+  const hintId = useId()
+  return (
+    <label className="relative flex min-h-touch-min cursor-pointer items-center gap-3">
+      <input
+        type="checkbox"
+        checked={checked}
+        aria-labelledby={labelId}
+        aria-describedby={hint ? hintId : undefined}
+        onChange={event => onChange(event.target.checked)}
+        className="peer absolute inset-0 size-full cursor-pointer opacity-0"
+      />
+      <span
+        aria-hidden="true"
+        className={`flex size-6 flex-none items-center justify-center rounded-sm peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus ${checked ? 'bg-accent text-on-accent' : 'border-2 border-control-border bg-surface'}`}
+      >
+        {checked && <Check size={16} strokeWidth={3} />}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span id={labelId} className="text-body">
+          {label}
+        </span>
+        {hint && (
+          <span id={hintId} className="text-footnote text-ink-muted">
+            {hint}
+          </span>
+        )}
+      </span>
+    </label>
+  )
+}
+
+/**
  * The dates of a night finding a date (S6, FR-DP-4): counts without names, the Enough mark and the player's
- * own answer as a small icon, with a star for Best for me. Whoever picks gets Pick on each date still to come.
+ * own answer as a small icon, with a star for Best for me. Whoever picks gets Pick on each date still to come,
+ * and, while the poll takes I can host, the names of who can host each date (FR-DP-10).
  */
 export function DateOptionList({
   night,
@@ -75,6 +123,9 @@ export function DateOptionList({
                 )}
               </span>
               <span className="block text-footnote text-ink-muted">{tallyText(option)}</span>
+              {option.hostNames && option.hostNames.length > 0 && (
+                <span className="block text-footnote text-ink-muted">{`Can host: ${option.hostNames.join(', ')}`}</span>
+              )}
             </span>
             {option.enough && <EnoughMark />}
             {onPick && option.startsAt > now && (
@@ -94,16 +145,21 @@ export function DateOptionList({
   )
 }
 
-type Answers = { answers: Map<string, Reply>; best: string | null }
+/** The player's answers as Your dates holds them: per date, Best for me, and the dates they can host. */
+type Answers = { answers: Map<string, Reply>; best: string | null; hosts: Set<string> }
 
 const answersOf = (night: Night): Answers => ({
   answers: new Map(night.dateOptions.flatMap(({ id, myAnswer }) => (myAnswer ? [[id, myAnswer] as const] : []))),
   best: night.dateOptions.find(({ myBest }) => myBest)?.id ?? null,
+  hosts: new Set(night.dateOptions.filter(({ myHost }) => myHost).map(({ id }) => id)),
 })
+
+const sameSet = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(id => b.has(id))
 
 /**
  * S18, Your dates: Yes, Maybe or No for each date, and one of the Yes or Maybe ones as Best for me
- * (FR-DP-2). Nothing is saved until Save, which sends every answer at once.
+ * (FR-DP-2). While the poll takes I can host, each Yes or Maybe also has an I can host tick, which a No
+ * clears (FR-DP-10). Nothing is saved until Save, which sends every answer at once.
  */
 export function YourDates({
   night,
@@ -124,8 +180,12 @@ export function YourDates({
   const [leaving, setLeaving] = useState(false)
 
   const best = draft.best !== null && draft.answers.get(draft.best) !== 'no' && draft.answers.has(draft.best) ? draft.best : null
+  const hosting = night.hosting === true
   const changed =
-    best !== saved.best || draft.answers.size !== saved.answers.size || [...draft.answers].some(([id, answer]) => saved.answers.get(id) !== answer)
+    best !== saved.best ||
+    draft.answers.size !== saved.answers.size ||
+    [...draft.answers].some(([id, answer]) => saved.answers.get(id) !== answer) ||
+    (hosting && !sameSet(draft.hosts, saved.hosts))
 
   async function save() {
     if (saving || !changed) return
@@ -135,7 +195,8 @@ export function YourDates({
     try {
       const answers = night.dateOptions.flatMap(({ id }) => {
         const answer = draft.answers.get(id)
-        return answer ? [{ optionId: id, answer }] : []
+        if (!answer) return []
+        return hosting ? [{ optionId: id, answer, canHost: draft.hosts.has(id) }] : [{ optionId: id, answer }]
       })
       onClose(await api.saveDateAnswers({ id: player.id, secret: player.secret }, night.id, { answers, best }))
     } catch (error) {
@@ -178,8 +239,24 @@ export function YourDates({
               <AttendanceControl
                 label="Your answer"
                 value={answer}
-                onSelect={reply => setDraft({ ...draft, answers: new Map(draft.answers).set(id, reply) })}
+                onSelect={reply => {
+                  const hosts = new Set(draft.hosts)
+                  if (reply === 'no') hosts.delete(id)
+                  setDraft({ ...draft, answers: new Map(draft.answers).set(id, reply), hosts })
+                }}
               />
+              {hosting && answer && answer !== 'no' && (
+                <CheckRow
+                  label="I can host"
+                  checked={draft.hosts.has(id)}
+                  onChange={checked => {
+                    const hosts = new Set(draft.hosts)
+                    if (checked) hosts.add(id)
+                    else hosts.delete(id)
+                    setDraft({ ...draft, hosts })
+                  }}
+                />
+              )}
             </div>
           )
         })}
@@ -208,9 +285,13 @@ export function YourDates({
   )
 }
 
+/** A host's place as the location hint writes one (FR-GN-2): "Jim's". */
+const hostPlace = (name: string) => `${name}'s`
+
 /**
  * S19, Pick this date: the date and its replies to confirm, and the location, which the night must have
- * (FR-DP-6). Picking cannot be undone, so the sheet says what happens to the answers.
+ * (FR-DP-6). Who can host the date is listed, and choosing one fills the location with their place, which
+ * can still be edited (FR-DP-10). Picking cannot be undone, so the sheet says what happens to the answers.
  */
 export function PickDate({
   night,
@@ -233,8 +314,10 @@ export function PickDate({
   const [failed, setFailed] = useState(false)
   const locationId = useId()
   const hintId = useId()
+  const hostsId = useId()
   const parsed = locationSchema.safeParse(location)
   const { date, time } = nightTime(option.startsAt)
+  const hosts = option.hostNames ?? []
 
   async function pick() {
     if (!parsed.success) return
@@ -271,6 +354,34 @@ export function PickDate({
             </div>
           ))}
         </dl>
+        {hosts.length > 0 && (
+          <div className="flex shrink-0 flex-col gap-2">
+            <h3 id={hostsId} className="text-callout font-semibold">
+              Can host
+            </h3>
+            <div role="radiogroup" aria-labelledby={hostsId} className="flex flex-wrap gap-2">
+              {hosts.map(name => {
+                const chosen = location === hostPlace(name)
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    role="radio"
+                    aria-checked={chosen}
+                    onClick={() => setLocation(hostPlace(name))}
+                    className="inline-flex min-h-touch-min items-center focus-visible:outline-2 focus-visible:outline-focus"
+                  >
+                    <span
+                      className={`inline-flex items-center rounded-sm px-2.5 py-1 text-callout font-semibold ${chosen ? 'border-2 border-accent bg-highlight text-ink' : 'border border-control-border bg-surface text-ink-muted'}`}
+                    >
+                      {name}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
         <div className="flex shrink-0 flex-col gap-2">
           <label htmlFor={locationId} className="text-callout font-semibold">
             Location

@@ -1,7 +1,8 @@
 /**
- * The date poll endpoints (FR-DP-2, FR-DP-5, FR-DP-6): change a night's date options, answer them, and
- * pick one. A night is made with its options in nights.ts, and shown with their tally there. Mounted at
- * the root, so the paths here are the full paths the authorisation matrix names.
+ * The date poll endpoints (FR-DP-2, FR-DP-5, FR-DP-6, FR-DP-10): change a night's date options, answer
+ * them, with I can host where the poll takes it, and pick one. A night is made with its options in
+ * nights.ts, and shown with their tally there. Mounted at the root, so the paths here are the full paths
+ * the authorisation matrix names.
  *
  * Each is guarded by the night's group, as every night endpoint is: a non-member gets 404. Changing the
  * options and picking are for the night's organiser and group admins; another member gets 403.
@@ -101,9 +102,11 @@ datePolls.put('/nights/:nightId/my-date-answers', requirePlayer, requireNight, r
   if (!c.var.takesGames) return nightClosed(c)
   const known = new Set(night.dateOptions.map(option => option.id))
   if (!body.data.answers.every(entry => known.has(entry.optionId))) return optionGone(c)
+  if (!night.hosting && body.data.answers.some(entry => entry.canHost)) return c.json({ error: 'hosting-off' }, 409)
   const db = c.env.DB
   const answers = JSON.stringify(body.data.answers)
-  // ?1 the night, ?2 the answers as JSON, ?3 the player.
+  // ?1 the night, ?2 the answers as JSON, ?3 the player. A host tick is stored only while the poll takes
+  // I can host, so one cannot land after the organiser has turned it off (FR-DP-10).
   const saveable = `${FINDING_DATE} AND (SELECT COUNT(*) FROM json_each(?2) j
     JOIN date_options o ON o.id = json_extract(j.value, '$.optionId') WHERE o.night_id = ?1) = json_array_length(?2)`
 
@@ -114,9 +117,10 @@ datePolls.put('/nights/:nightId/my-date-answers', requirePlayer, requireNight, r
       .bind(night.id, answers, player.id),
     db
       .prepare(
-        `INSERT INTO date_answers (option_id, night_id, player_id, answer, best, updated_at)
+        `INSERT INTO date_answers (option_id, night_id, player_id, answer, best, can_host, updated_at)
          SELECT json_extract(value, '$.optionId'), ?1, ?3, json_extract(value, '$.answer'),
-           json_extract(value, '$.optionId') IS ?4, ?5
+           json_extract(value, '$.optionId') IS ?4,
+           COALESCE(json_extract(value, '$.canHost'), 0) AND (SELECT hosting FROM nights WHERE id = ?1), ?5
          FROM json_each(?2) WHERE ${saveable}`,
       )
       .bind(night.id, answers, player.id, body.data.best, now()),

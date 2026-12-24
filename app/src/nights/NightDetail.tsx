@@ -136,7 +136,8 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
 
   /**
    * Saves Edit night: a dated night's date and place, or a night finding a date's list of dates and its
-   * place (FR-DP-5), which are two calls. The dates go first and are kept if the place then fails.
+   * place (FR-DP-5) and I can host (FR-DP-10), which are a call each. The dates go first and are kept if a
+   * later call fails.
    */
   async function saveEdit(edit: CreateNightBody): Promise<Night> {
     const credentials = { id, secret }
@@ -151,6 +152,10 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
     }
     if (edit.location !== undefined && edit.location !== now.location) {
       now = await api.editNight(credentials, now.id, { location: edit.location })
+      setNight(now)
+    }
+    if (edit.hosting !== undefined && edit.hosting !== (now.hosting === true)) {
+      now = await api.editNight(credentials, now.id, { hosting: edit.hosting })
     }
     return now
   }

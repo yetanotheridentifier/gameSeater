@@ -76,7 +76,7 @@ export const RANKING_COUNTS = `(r.attendance IN ('yes', 'maybe') OR (r.attendanc
   AND EXISTS (SELECT 1 FROM date_answers a WHERE a.night_id = r.night_id AND a.player_id = r.player_id AND a.answer <> 'no')))`
 
 type OptionRow = { id: string; starts_at_utc: string }
-type AnswerRow = { option_id: string; player_id: string; answer: Reply; best: number }
+type AnswerRow = { option_id: string; player_id: string; answer: Reply; best: number; can_host: number; display_name: string }
 
 type SuggestionRow = {
   id: string
@@ -99,14 +99,14 @@ type ReplyRow = { display_name: string; attendance: Reply }
 export async function seenNight(db: D1Database, nightId: string, playerId: string): Promise<SeenNight | undefined> {
   const row = await db
     .prepare(
-      `SELECT ${SUMMARY_COLUMNS}, n.tz, n.organiser_id, n.updated_at, m.role FROM nights n
+      `SELECT ${SUMMARY_COLUMNS}, n.tz, n.organiser_id, n.updated_at, n.hosting, m.role FROM nights n
        JOIN groups g ON g.id = n.group_id
        JOIN memberships m ON m.group_id = n.group_id AND m.player_id = ? AND m.removed_at IS NULL
        ${OWN_REPLY}
        WHERE n.id = ?`,
     )
     .bind(playerId, nightId)
-    .first<SummaryRow & { tz: string; organiser_id: string; updated_at: string; role: Role }>()
+    .first<SummaryRow & { tz: string; organiser_id: string; updated_at: string; hosting: number; role: Role }>()
   if (!row) return undefined
   const [gameRows, replyRows, optionRows, answerRows] = await db.batch([
     db
@@ -132,10 +132,11 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
     db.prepare('SELECT id, starts_at_utc FROM date_options WHERE night_id = ? ORDER BY starts_at_utc').bind(nightId),
     db
       .prepare(
-        `SELECT a.option_id, a.player_id, a.answer, a.best FROM date_answers a
+        `SELECT a.option_id, a.player_id, a.answer, a.best, a.can_host, p.display_name FROM date_answers a
          JOIN nights n ON n.id = a.night_id
          JOIN memberships m ON m.group_id = n.group_id AND m.player_id = a.player_id AND m.removed_at IS NULL
-         WHERE a.night_id = ?`,
+         JOIN players p ON p.id = a.player_id
+         WHERE a.night_id = ? ORDER BY m.joined_at, a.player_id`,
       )
       .bind(nightId),
   ])
@@ -147,6 +148,8 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
     playerId: answer.player_id,
     answer: answer.answer,
     best: answer.best === 1,
+    canHost: answer.can_host === 1,
+    displayName: answer.display_name,
   }))
   const coming = (attendance: 'yes' | 'maybe') =>
     replies
@@ -197,8 +200,11 @@ export async function seenNight(db: D1Database, nightId: string, playerId: strin
           answers,
           tallyGames,
           playerId,
+          // Who can host is for whoever picks the date; every other member gets counts (FR-DP-10).
+          { hosting: row.hosting === 1, showHosts: manages },
         )
       : [],
+    hosting: row.hosting === 1,
     canEdit: manages && row.status !== 'cancelled',
     canDelete: isAdmin,
     canPlan: manages && (row.status === 'open' || row.status === 'locked') && !past,
@@ -299,7 +305,7 @@ async function answerRetry(c: Context<NightsEnv>, id: string) {
  */
 async function createFindingDate(
   c: Context<NightsEnv>,
-  { id, timeZone, location, dateOptions }: Extract<CreateNightBody, { dateOptions: unknown }>,
+  { id, timeZone, location, dateOptions, hosting = false }: Extract<CreateNightBody, { dateOptions: unknown }>,
   at: string,
 ) {
   if (dateOptions.some(option => option.startsAt <= at)) return c.json({ error: 'starts-in-past' }, 400)
@@ -317,10 +323,10 @@ async function createFindingDate(
   const [inserted] = await db.batch([
     db
       .prepare(
-        `INSERT INTO nights (id, group_id, organiser_id, starts_at_utc, tz, location, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, NULL, ?4, ?5, 'finding_date', ?6, ?6) ON CONFLICT (id) DO NOTHING`,
+        `INSERT INTO nights (id, group_id, organiser_id, starts_at_utc, tz, location, status, hosting, created_at, updated_at)
+         VALUES (?1, ?2, ?3, NULL, ?4, ?5, 'finding_date', ?7, ?6, ?6) ON CONFLICT (id) DO NOTHING`,
       )
-      .bind(id, c.var.groupId, c.var.player.id, timeZone, location ?? null, at),
+      .bind(id, c.var.groupId, c.var.player.id, timeZone, location ?? null, at, hosting ? 1 : 0),
     db
       .prepare(
         `INSERT INTO date_options (id, night_id, starts_at_utc, created_at)
@@ -387,6 +393,7 @@ nights.patch('/nights/:nightId', requirePlayer, requireNight, async c => {
     return answerNight(c, night.id)
   }
   if ('locked' in change) return setLocked(c, change.locked, at)
+  if ('hosting' in change) return setHosting(c, change.hosting, at)
   if (!('startsAt' in change)) {
     const placed = await c.env.DB.prepare(
       "UPDATE nights SET location = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'",
@@ -407,6 +414,28 @@ nights.patch('/nights/:nightId', requirePlayer, requireNight, async c => {
   if (updated.meta.changes !== 1) return c.json({ error: 'cancelled' }, 409)
   return answerNight(c, night.id)
 })
+
+/**
+ * Turns I can host on or off (FR-DP-10), only while the night is finding a date. Turning it off clears
+ * every member's host tick in the same transaction, so a poll turned on again starts with no hosts.
+ */
+async function setHosting(c: Context<NightsEnv>, hosting: boolean, at: string) {
+  const { night } = c.var
+  const db = c.env.DB
+  const [updated] = await db.batch([
+    db
+      .prepare("UPDATE nights SET hosting = ?, updated_at = ? WHERE id = ? AND status = 'finding_date'")
+      .bind(hosting ? 1 : 0, at, night.id),
+    db
+      .prepare(
+        `UPDATE date_answers SET can_host = 0 WHERE night_id = ?1 AND can_host = 1
+           AND EXISTS (SELECT 1 FROM nights WHERE id = ?1 AND status = 'finding_date' AND hosting = 0)`,
+      )
+      .bind(night.id),
+  ])
+  if (updated?.meta.changes !== 1) return c.json({ error: 'not-finding-date' }, 409)
+  return answerNight(c, night.id)
+}
 
 /**
  * Locks or unlocks the night (FR-TP-1), unless it is cancelled or past. Locking stops responses and games
