@@ -97,7 +97,7 @@ a retry after a lost answer finds the night already made.
 
 ## Date polls
 
-A night can be made before its date is known (FR-DP-1 to 9). It is then `finding_date`: it has no start,
+A night can be made before its date is known (FR-DP-1 to 10). It is then `finding_date`: it has no start,
 its location is optional, and it has 2 to 8 date options, each a start no other option of the night has,
 in the future when added. `dateOptionsSchema` in `packages/core/src/nights.ts` holds the count and the
 repeats; the Worker holds the future. The organiser and group admins replace the options whole
@@ -121,6 +121,18 @@ Every member sees, per option, how many said Yes and Maybe and how many marked i
 who, and whether it is Enough: its Yes count is at least the smallest min players among the games
 suggested by the members who said Yes to that option. `dateOptionTallies` in
 `packages/core/src/datePolls.ts` is the one statement of that.
+
+A poll can take I can host (FR-DP-10): `hosting` on the new night, off when left out, and
+`PATCH { "hosting" }` by the organiser or a group admin while the night is finding a date. With it on, a
+member's answer to an option can carry `canHost`, which the schema refuses beside a No; the Worker
+refuses any `canHost` while the poll has it off (409 `hosting-off`), and stores a tick only while
+`nights.hosting` is 1 in the same statement, so one cannot land after the setting is turned off.
+Turning it off clears every tick in the same transaction. The tally then counts each option's hosts
+(`hosts`) and says whether the caller is one (`myHost`); only for the organiser and group admins does it
+name them (`hostNames`), and no other member's response carries a name. Pick this date lists the chosen
+option's hosts and fills the location with "<name>'s" on a tap; the pick deletes the ticks with the
+answers. The new fields of the night are optional in `nightDetailSchema`, so an app on the new build
+still reads a night from a Worker on the old one.
 
 The organiser or a group admin picks an option still to come (`POST /nights/:nightId/pick-date`), with a
 location if the night has none. In one transaction each member's answer to it becomes their attendance,
@@ -344,6 +356,7 @@ An index on `memberships (player_id)` for current members serves the "my groups"
 | `tz` | The IANA zone of the organiser's device when the night was made; its midnight ends the night's day |
 | `location` | 1 to 200 characters; may be `NULL` only while there is no start |
 | `status` | `finding_date`, `open`, `locked` or `cancelled` |
+| `hosting` | 0 or 1, default 0: the poll takes I can host. Added by `0009_i_can_host.sql` |
 | `created_at`, `updated_at` | |
 
 An index on `(group_id, starts_at_utc)` serves the lists and the location suggestions. Every table that
@@ -371,9 +384,16 @@ rows by cascade, since D1 always has foreign keys on. `worker/src/migration0008.
 | `night_id` | The option's night: `(option_id, night_id)` refers to the option, `ON DELETE CASCADE` |
 | `answer` | `yes`, `maybe` or `no` |
 | `best` | 0 or 1; a `CHECK` refuses 1 on a No, and a unique index on `(night_id, player_id)` where it is 1 allows one per member per night |
+| `can_host` | 0 or 1, default 0: I can host on this option; a `CHECK` refuses 1 on a No. Added by `0009_i_can_host.sql` |
 | `updated_at` | |
 
 Indexes on `date_answers (night_id, player_id)` and `(player_id)` serve the tally and deleting a player.
+
+`0009_i_can_host.sql` adds `nights.hosting` and `date_answers.can_host` in place with `ALTER TABLE ADD
+COLUMN` and a default, so no table is made again and every row keeps its values.
+`worker/src/migration0009.test.ts` applies it over 0001 to 0008 with rows in every night table and
+checks they all come through, with both columns 0. `worker/src/migrationHarness.ts` is the shared
+harness of the migration tests.
 
 ### `suggestions` (`worker/migrations/0005_suggestions.sql`)
 
@@ -448,13 +468,13 @@ keeps working with a newer Worker that has added a field.
 | `PATCH /groups/:groupId` | Admins | One of `{ "name" }`, `{ "rotateCode": true }`, `{ "removeMember": playerId }`, `{ "makeAdmin": playerId }` | 200 with the group, or `{ "group", "joinCode" }` after a rotation; 403 for a member who is not an admin; 404 when the target is not a member; 409 `last-admin` when the last admin removes themself while others remain |
 | `POST /groups/:groupId/leave` | Members | | 204; 409 `last-admin` as above |
 | `GET /nights` | Any player | | 200 `[{ "id", "groupId", "groupName", "startsAt", "location", "status", "dateOptionCount", "myAttendance" }]` (`null` before the caller replies) across the caller's groups: upcoming, soonest first (no query, or `?from=now`), or past, latest first (`?to=now`). A night with no date has `null` `startsAt` and its number of options, and is placed by them (Date polls); 400 `invalid-query` for any other query |
-| `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }`, or `{ "id", "timeZone", "dateOptions": [{ "id", "startsAt" }] }` with an optional `"location"` to find a date | 201 with the night: a list entry plus `canEdit`, `canDelete`, `canRespond`, `canSuggest`, `canPlan`, `tablesPublished`, `yourTable` (a table as `GET /nights/:nightId/plan` gives it, or `null`), `"attendees": [{ "displayName", "attendance" }]` (Yes first, then Maybe), `declined` (how many said No), `"suggestions": [{ "id", "name", "preferredPlayers", "minPlayers", "maxPlayers", "canEdit", "rankedBy", "teachers" }]`, oldest first, with a `null` min or max for an automatic one, and `"dateOptions": [{ "id", "startsAt", "yes", "maybe", "best", "enough", "myAnswer", "myBest" }]`, soonest first, while finding a date (otherwise empty); 200 when the same player retries the same night; 400 `starts-in-past` (for any option too); 409 `id-taken` (for any option too) |
+| `POST /groups/:groupId/nights` | Members | `{ "id", "startsAt", "timeZone", "location" }`, or `{ "id", "timeZone", "dateOptions": [{ "id", "startsAt" }] }` with an optional `"location"` and `"hosting"` (I can host, `false` when left out) to find a date | 201 with the night: a list entry plus `canEdit`, `canDelete`, `canRespond`, `canSuggest`, `canPlan`, `tablesPublished`, `yourTable` (a table as `GET /nights/:nightId/plan` gives it, or `null`), `"attendees": [{ "displayName", "attendance" }]` (Yes first, then Maybe), `declined` (how many said No), `"suggestions": [{ "id", "name", "preferredPlayers", "minPlayers", "maxPlayers", "canEdit", "rankedBy", "teachers" }]`, oldest first, with a `null` min or max for an automatic one, and `"dateOptions": [{ "id", "startsAt", "yes", "maybe", "best", "enough", "myAnswer", "myBest" }]`, soonest first, while finding a date (otherwise empty), each with `hosts` and `myHost` while the poll takes I can host, and `hostNames` for the organiser and group admins only, and `hosting`; 200 when the same player retries the same night; 400 `starts-in-past` (for any option too); 409 `id-taken` (for any option too) |
 | `GET /groups/:groupId/locations?q=` | Members | | 200 with up to 10 locations as strings; 400 `invalid-query` |
 | `GET /groups/:groupId/games?q=` | Members | | 200 with up to 10 game names as strings; 400 `invalid-query` |
 | `GET /nights/:nightId` | Members of its group | | 200 with the night |
-| `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }`, `{ "location" }`, `{ "cancel": true }`, or `{ "locked" }` (`true` or `false`) | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night, `finding-date` when giving a start to a night finding a date, `night-closed` when locking or unlocking a night finding a date, cancelled or past |
+| `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }`, `{ "location" }`, `{ "cancel": true }`, `{ "locked" }` (`true` or `false`), or `{ "hosting" }` (`true` or `false`; `false` clears every host tick) | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night, `finding-date` when giving a start to a night finding a date, `night-closed` when locking or unlocking a night finding a date, cancelled or past, `not-finding-date` for `hosting` on a night with a date or cancelled |
 | `PUT /nights/:nightId/date-options` | The organiser and group admins | `{ "options": [{ "id", "startsAt" }] }`, 2 to 8 | 200 with the night; 400 `option-changed` (a kept option with another start) or `starts-in-past` (a new one); 403 for another member; 409 `not-finding-date` or `id-taken` |
-| `PUT /nights/:nightId/my-date-answers` | Members of its group | `{ "answers": [{ "optionId", "answer" }], "best" }` (`best` an option answered Yes or Maybe, or `null`) | 200 with the night; 409 `not-finding-date`, `option-gone`, `night-changed` or `night-closed` (every option has started); nothing is saved on any refusal |
+| `PUT /nights/:nightId/my-date-answers` | Members of its group | `{ "answers": [{ "optionId", "answer", "canHost" }], "best" }` (`best` an option answered Yes or Maybe, or `null`; `canHost` optional, and refused beside a No) | 200 with the night; 409 `not-finding-date`, `option-gone`, `night-changed`, `hosting-off` (a `canHost` while the poll has I can host off) or `night-closed` (every option has started); nothing is saved on any refusal |
 | `POST /nights/:nightId/pick-date` | The organiser and group admins | `{ "optionId" }`, and `"location"` when the night has none | 200 with the night, now open; 400 `starts-in-past` or `location-needed`; 403 for another member; 409 `not-finding-date`, `option-gone` or `night-changed` |
 | `DELETE /nights/:nightId` | Group admins | | 204; 403 for another member, the organiser included |
 | `POST /nights/:nightId/suggestions` | Members of its group | `{ "id", "name", "preferredPlayers" }`, and optionally `"minPlayers"` and `"maxPlayers"` (missing or `null` for automatic) | 201 with the night; 200 when the same player retries the same suggestion; 409 `duplicate`, `cap-reached` (30 on the night), `needs-yes` (the caller has not said Yes to the night, or to any option while it is finding a date), `night-closed` or `id-taken` |

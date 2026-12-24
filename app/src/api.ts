@@ -199,11 +199,14 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
       parsed(await send('GET', nightPath(nightId), credentials, undefined), nightDetailSchema),
     createNight: async (credentials: Credentials, groupId: string, night: CreateNightBody) =>
       parsed(await send('POST', `${groupPath(groupId)}/nights`, credentials, night), nightDetailSchema),
-    /** A night finding a date takes only a location; a start is refused (409 `finding-date`). */
+    /**
+     * A night finding a date takes only a location, or I can host on or off; a start is refused (409
+     * `finding-date`), and I can host on a night with a date too (409 `not-finding-date`).
+     */
     editNight: async (
       credentials: Credentials,
       nightId: string,
-      edit: { startsAt: string; location: string } | { location: string },
+      edit: { startsAt: string; location: string } | { location: string } | { hosting: boolean },
     ) => parsed(await send('PATCH', nightPath(nightId), credentials, edit), nightDetailSchema),
     /**
      * The date options a night finding a date is to have, whole (FR-DP-5): an option kept keeps its ID,

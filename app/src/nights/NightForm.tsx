@@ -12,6 +12,7 @@ import { FormSheet } from '../dialogs.tsx'
 import { Calendar, CircleMinus, CirclePlus, Clock, Pin, Users, Warning } from '../icons.tsx'
 import type { StoredPlayer } from '../player.ts'
 import { textField, toast } from '../ui.ts'
+import { CheckRow } from './DatePoll.tsx'
 import type { NightsApi } from './Nights.tsx'
 import { optionLabel, optionText } from './nightText.ts'
 import Offers from './Offers.tsx'
@@ -80,6 +81,7 @@ export default function NightForm({
   const [finding, setFinding] = useState(night?.status === 'finding_date')
   const [initialDates] = useState<DateChoice[]>(() => night?.dateOptions.map(({ id, startsAt }) => ({ id, startsAt })) ?? [])
   const [dates, setDates] = useState(initialDates)
+  const [hosting, setHosting] = useState(night?.hosting === true)
   const pastLocations = useTypeAhead(api.listLocations, player, groupId)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -95,7 +97,8 @@ export default function NightForm({
   const parsedLocation = locationSchema.safeParse(location)
   const datesChanged = dates.length !== initialDates.length || dates.some(({ id }, i) => id !== initialDates[i]?.id)
   const placeChanged = parsedLocation.success && parsedLocation.data !== night?.location
-  const changed = !night || (finding ? datesChanged || placeChanged : !unmoved || placeChanged)
+  const hostingChanged = hosting !== (night?.hosting === true)
+  const changed = !night || (finding ? datesChanged || placeChanged || hostingChanged : !unmoved || placeChanged)
   // A date poll's place is optional, but if something is typed it has to be a place.
   const placeOk = finding ? location.trim() === '' || parsedLocation.success : parsedLocation.success
   const datesOk = !finding || (dates.length >= DATE_POLL_LIMITS.optionsMin && dates.length <= DATE_POLL_LIMITS.optionsMax)
@@ -110,7 +113,14 @@ export default function NightForm({
     try {
       if (finding) {
         const dateOptions = [...dates].sort((a, b) => a.startsAt.localeCompare(b.startsAt))
-        await onSubmit(groupId, { id, timeZone, dateOptions, ...(parsedLocation.success ? { location: parsedLocation.data } : {}) })
+        await onSubmit(groupId, {
+          id,
+          timeZone,
+          dateOptions,
+          ...(parsedLocation.success ? { location: parsedLocation.data } : {}),
+          // Off when left out, so a poll that never had it on is sent as before.
+          ...(hosting || night?.hosting ? { hosting } : {}),
+        })
       } else if (parsedLocation.success) {
         await onSubmit(groupId, { id, startsAt, timeZone, location: parsedLocation.data })
       }
@@ -166,7 +176,17 @@ export default function NightForm({
           </div>
         )}
         {finding ? (
-          <DateList dates={dates} onChange={setDates} />
+          <>
+            <DateList dates={dates} onChange={setDates} />
+            <div className="shrink-0 rounded-md bg-surface px-4 py-1">
+              <CheckRow
+                label="I can host"
+                hint="Members can offer to host a date."
+                checked={hosting}
+                onChange={setHosting}
+              />
+            </div>
+          </>
         ) : (
         <div className="shrink-0 overflow-hidden rounded-md bg-surface">
           <PickerRow icon={<Calendar size={20} />} label="Date" value={shown?.date ?? ''}>

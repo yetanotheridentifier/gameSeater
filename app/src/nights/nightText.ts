@@ -40,9 +40,13 @@ export function optionLabel(startsAt: string): string {
   return `${date}, ${time}`
 }
 
-/** What the group has said of a date (FR-DP-4): "5 yes · 2 maybe · 3 best". */
-export function tallyText({ yes, maybe, best }: Pick<DateOptionView, 'yes' | 'maybe' | 'best'>): string {
-  return `${yes} yes · ${maybe} maybe · ${best} best`
+/**
+ * What the group has said of a date (FR-DP-4): "5 yes · 2 maybe · 3 best", and "· 2 can host" while the
+ * poll takes I can host (FR-DP-10).
+ */
+export function tallyText({ yes, maybe, best, hosts }: Pick<DateOptionView, 'yes' | 'maybe' | 'best' | 'hosts'>): string {
+  const said = `${yes} yes · ${maybe} maybe · ${best} best`
+  return hosts === undefined ? said : `${said} · ${hosts} can host`
 }
 
 /** Whether the night is still finding its date (FR-DP-1 to 9). */

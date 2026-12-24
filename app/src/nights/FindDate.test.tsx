@@ -509,6 +509,146 @@ describe('Edit night while finding a date (S7, FR-DP-5)', () => {
   })
 })
 
+describe('I can host (S7, S18, S19, FR-DP-10)', () => {
+  /** A poll that takes I can host: Ann and Ben can host the first date, I can host the second. */
+  const hosting = (overrides: Partial<NightDetail> = {}) => {
+    const [first, second, third] = options()
+    return poll({
+      hosting: true,
+      dateOptions: [
+        { ...first!, hosts: 2, myHost: false },
+        { ...second!, hosts: 1, myHost: true },
+        { ...third!, hosts: 0, myHost: false },
+      ],
+      ...overrides,
+    })
+  }
+  const managing = () => {
+    const night = hosting({ canEdit: true, location: null })
+    night.dateOptions[0]!.hostNames = ['Ann L', 'Ben K']
+    night.dateOptions[1]!.hostNames = ['Jim B']
+    night.dateOptions[2]!.hostNames = []
+    return night
+  }
+  const group = (name: string) => screen.getByRole('group', { name })
+  const hostBox = (name: string) => within(group(name)).queryByRole('checkbox', { name: 'I can host' }) as HTMLInputElement | null
+
+  it('is off on a new poll, and sent only when turned on', async () => {
+    const api = fakeApi()
+    render(<Nights player={me} api={api} />)
+    await screen.findByRole('list')
+    press('New night')
+    expect(screen.queryByRole('checkbox', { name: 'I can host' })).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Find a date' }))
+    const box = screen.getByRole('checkbox', { name: 'I can host' }) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    for (const day of ['08', '09']) {
+      press('Add date')
+      type('Date', `2099-01-${day}`)
+      typeStart('19:00')
+      press('Add')
+    }
+    fireEvent.click(box)
+    press('Create')
+    await waitFor(() => expect(api.createNight).toHaveBeenCalled())
+    expect(api.createNight.mock.calls[0]![2]).toMatchObject({ hosting: true })
+  })
+
+  it('is turned on and off on Edit poll', async () => {
+    const api = fakeApi(hosting({ canEdit: true }))
+    await openNight(api)
+    press('Edit night')
+    const box = screen.getByRole('checkbox', { name: 'I can host' }) as HTMLInputElement
+    expect(box.checked).toBe(true)
+    expect(button('Save').disabled).toBe(true)
+    fireEvent.click(box)
+    press('Save')
+    await waitFor(() => expect(api.editNight).toHaveBeenCalledWith(credentials, NIGHT, { hosting: false }))
+    expect(api.replaceDateOptions).not.toHaveBeenCalled()
+  })
+
+  it('shows how many can host each date, and no names to a member', async () => {
+    await openNight(fakeApi(hosting()))
+    const dates = within(screen.getByRole('list', { name: 'Dates' })).getAllByRole('listitem')
+    expect(dates.map(item => item.textContent)).toEqual([
+      'Thu 8 Jan · 19:005 yes · 2 maybe · 3 best · 2 can hostEnough',
+      'Fri 9 Jan · 19:302 yes · 3 maybe · 1 best · 1 can host',
+      'Sun 11 Jan · 14:003 yes · 1 maybe · 2 best · 0 can hostEnough',
+    ])
+  })
+
+  it('names the hosts to whoever picks', async () => {
+    await openNight(fakeApi(managing()))
+    const dates = within(screen.getByRole('list', { name: 'Dates' })).getAllByRole('listitem')
+    expect(dates[0]!.textContent).toContain('Can host: Ann L, Ben K')
+    expect(dates[2]!.textContent).not.toContain('Can host:')
+  })
+
+  it('offers the tick on Your dates only beside a Yes or Maybe, clears it on No, and saves it', async () => {
+    const api = fakeApi(hosting())
+    await openNight(api)
+    press('Your dates')
+    await screen.findByRole('heading', { level: 1, name: 'Your dates' })
+    expect(hostBox('Thu 8 Jan, 19:00')?.checked).toBe(false)
+    expect(hostBox('Fri 9 Jan, 19:30')?.checked).toBe(true)
+    expect(hostBox('Sun 11 Jan, 14:00')).toBeNull()
+    fireEvent.click(hostBox('Thu 8 Jan, 19:00')!)
+    fireEvent.click(within(group('Fri 9 Jan, 19:30')).getByRole('button', { name: 'No' }))
+    expect(hostBox('Fri 9 Jan, 19:30')).toBeNull()
+    // Back to Maybe: the tick that went with the No does not come back.
+    fireEvent.click(within(group('Fri 9 Jan, 19:30')).getByRole('button', { name: 'Maybe' }))
+    expect(hostBox('Fri 9 Jan, 19:30')?.checked).toBe(false)
+    press('Save')
+    await waitFor(() =>
+      expect(api.saveDateAnswers).toHaveBeenCalledWith(credentials, NIGHT, {
+        answers: [
+          { optionId: OPT1, answer: 'yes', canHost: true },
+          { optionId: OPT2, answer: 'maybe', canHost: false },
+          { optionId: OPT3, answer: 'no', canHost: false },
+        ],
+        best: OPT1,
+      }),
+    )
+  })
+
+  it('has no tick on Your dates while the poll has I can host off', async () => {
+    await openNight(fakeApi())
+    press('Your dates')
+    await screen.findByRole('heading', { level: 1, name: 'Your dates' })
+    expect(screen.queryByRole('checkbox', { name: 'I can host' })).toBeNull()
+  })
+
+  it('lists the hosts on Pick this date, and choosing one fills the location, which can still be edited', async () => {
+    const api = fakeApi(managing())
+    await openNight(api)
+    fireEvent.click(screen.getAllByRole('button', { name: /^Pick / })[0]!)
+    const sheet = screen.getByRole('dialog', { name: 'Pick this date' })
+    const hosts = within(sheet).getByRole('radiogroup', { name: 'Can host' })
+    expect(within(hosts).getAllByRole('radio').map(host => host.textContent)).toEqual(['Ann L', 'Ben K'])
+    fireEvent.click(within(hosts).getByRole('radio', { name: 'Ben K' }))
+    expect((screen.getByLabelText('Location') as HTMLInputElement).value).toBe("Ben K's")
+    expect(within(hosts).getByRole('radio', { name: 'Ben K' }).getAttribute('aria-checked')).toBe('true')
+    type('Location', "Ben K's flat")
+    expect(within(hosts).getByRole('radio', { name: 'Ben K' }).getAttribute('aria-checked')).toBe('false')
+    press('Pick')
+    await waitFor(() =>
+      expect(api.pickDate).toHaveBeenCalledWith(credentials, NIGHT, { optionId: OPT1, location: "Ben K's flat" }),
+    )
+  })
+
+  it('lists no hosts on a date no one can host, and a typed venue still picks', async () => {
+    const api = fakeApi(managing())
+    await openNight(api)
+    fireEvent.click(screen.getAllByRole('button', { name: /^Pick / })[2]!)
+    expect(screen.queryByRole('radiogroup', { name: 'Can host' })).toBeNull()
+    type('Location', 'The Dice Box')
+    press('Pick')
+    await waitFor(() =>
+      expect(api.pickDate).toHaveBeenCalledWith(credentials, NIGHT, { optionId: OPT3, location: 'The Dice Box' }),
+    )
+  })
+})
+
 describe('My response while finding a date (S9, FR-DP-3)', () => {
   const mine = (...ids: string[]): MyResponse => ({
     attendance: null,

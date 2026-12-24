@@ -90,17 +90,21 @@ export const createNightBodySchema = z.union([
     timeZone: timeZoneSchema,
     location: locationSchema.optional(),
     dateOptions: dateOptionsSchema,
+    /** I can host (FR-DP-10): members may offer to host a date. Off when left out. */
+    hosting: z.boolean().optional(),
   }),
 ])
 export type CreateNightBody = z.infer<typeof createNightBodySchema>
 
 /**
  * `PATCH /nights/:nightId`, for the organiser and group admins: edit, cancel (FR-GN-4), lock or unlock
- * (FR-TP-1). A night still finding a date has no start to edit, only its location.
+ * (FR-TP-1). A night still finding a date has no start to edit, only its location, and whether it takes
+ * I can host (FR-DP-10).
  */
 export const updateNightBodySchema = z.union([
   z.strictObject({ startsAt: startsAtSchema, location: locationSchema }),
   z.strictObject({ location: locationSchema }),
+  z.strictObject({ hosting: z.boolean() }),
   z.strictObject({ cancel: z.literal(true) }),
   z.strictObject({ locked: z.boolean() }),
 ])
@@ -152,6 +156,14 @@ export const dateOptionViewSchema = z.object({
   enough: z.boolean(),
   myAnswer: replySchema.nullable(),
   myBest: z.boolean(),
+  /**
+   * Only while the poll takes I can host (FR-DP-10): how many members can host this date, and whether the
+   * caller is one. Optional, like the names, so the app reads a night from a Worker that does not send them.
+   */
+  hosts: z.number().int().nonnegative().optional(),
+  myHost: z.boolean().optional(),
+  /** Who can host this date, for the organiser and group admins only. Never sent to another member. */
+  hostNames: z.array(displayNameSchema).optional(),
 })
 export type DateOptionView = z.infer<typeof dateOptionViewSchema>
 
@@ -178,6 +190,8 @@ export const nightDetailSchema = nightSummarySchema.extend({
   canSuggest: z.boolean(),
   /** While the night is finding a date, its options, soonest first (FR-DP-4); otherwise none. */
   dateOptions: z.array(dateOptionViewSchema),
+  /** The poll takes I can host (FR-DP-10). Optional so a night from before it was sent still reads. */
+  hosting: z.boolean().optional(),
   /**
    * The organiser or a group admin, while the night is not cancelled: they may edit and cancel it, and
    * while it is finding a date, change its options and pick one (FR-DP-5, FR-DP-6).

@@ -64,6 +64,7 @@ A night can be created before anyone knows when it is. The group answers a short
 | FR-DP-7 | A night still finding a date cannot be locked or planned (FR-TP-1). The organiser or a group admin can cancel it, and it then behaves like any cancelled night (FR-GN-4). | No |
 | FR-DP-8 | The night list shows a night finding a date under Upcoming, ordered by its earliest option still to come, with “Find a date” and its number of options in place of a date. Once every option has passed without a pick, it moves to Past, marked “No date picked”. | No |
 | FR-DP-9 | Sharing works as for any night (FR-GN-6): the same link, with the group name as its title. The plan’s text export (FR-TP-6) needs a published plan, so it does not apply until a date is picked. | No |
+| FR-DP-10 | When setting up a poll, the organiser can turn on “I can host” (off by default); the organiser or a group admin can turn it on or off by editing the poll until the date is picked. While it is on, each member can tick I can host per option, only beside a Yes or Maybe on that option; changing that option to No clears the tick, and turning the setting off clears every tick. Members see per option how many can host; the organiser and admins also see who. On Pick this date the chosen option’s hosts are listed, and choosing one fills the location with their name and ’s, such as “Jim’s” (the location hint style, FR-GN-2), which can still be edited; typing a venue still works, and a location is still needed to pick. Picking deletes the host ticks with the other answers (FR-DP-6). | No |
 
 ### Game suggestions (GS)
 
@@ -182,9 +183,9 @@ Ten tables in D1. Every row below `players` hangs off a group, so one membership
 | `players` | id, display\_name, secret\_hash, recovery\_hash, created\_at, deleted\_at | Soft delete keeps plans readable (“Former player”) |
 | `groups` | id, name, join\_code\_hash, created\_by, created\_at | Join code stored hashed; rotating it replaces the hash |
 | `memberships` | group\_id, player\_id, role (admin, member), joined\_at, removed\_at | Primary key (group\_id, player\_id) |
-| `nights` | id, group\_id, organiser\_id, starts\_at\_utc, tz, location, notes, status (finding\_date, open, locked, cancelled), created\_at, updated\_at | Index on (group\_id, starts\_at\_utc). While the status is finding\_date, starts\_at\_utc is empty and location may be; every other status needs both |
+| `nights` | id, group\_id, organiser\_id, starts\_at\_utc, tz, location, notes, status (finding\_date, open, locked, cancelled), hosting, created\_at, updated\_at | Index on (group\_id, starts\_at\_utc). While the status is finding\_date, starts\_at\_utc is empty and location may be; every other status needs both. hosting is the poll’s I can host setting (FR-DP-10), off by default |
 | `date_options` | id, night\_id, starts\_at\_utc, created\_at | 2 to 8 per night finding a date; unique (night\_id, starts\_at\_utc); all deleted when the date is picked |
-| `date_answers` | option\_id, night\_id, player\_id, answer (yes, maybe, no), best, updated\_at | Primary key (option\_id, player\_id); one row per member per option answered; unique (night\_id, player\_id) where best is set, so at most one Best for me per member per night; deleted with its option |
+| `date_answers` | option\_id, night\_id, player\_id, answer (yes, maybe, no), best, can\_host, updated\_at | Primary key (option\_id, player\_id); one row per member per option answered; unique (night\_id, player\_id) where best is set, so at most one Best for me per member per night; can\_host is I can host on that option, which, like best, needs a Yes or Maybe; deleted with its option |
 | `suggestions` | id, night\_id, name, name\_key, preferred\_players, min\_players, max\_players, bgg\_id, suggested\_by, created\_at | Unique (night\_id, name\_key); name\_key = lower-case, punctuation stripped |
 | `responses` | night\_id, player\_id, attendance (yes, maybe, no), updated\_at | Primary key (night\_id, player\_id) |
 | `preferences` | night\_id, player\_id, suggestion\_id, rank, can\_teach | Primary key (night\_id, player\_id, suggestion\_id); replaced whole on each save |
@@ -205,10 +206,10 @@ A night finding a date has no start time of its own, so the lists and the purge 
 | `PATCH /groups/:id` | Admin | Rename, rotate code, remove member, change admin |
 | `GET /nights?from=now` | Member | Upcoming nights in the caller’s groups, with counts |
 | `POST /groups/:id/nights` | Member | Create a night, with a start time or with 2 to 8 date options (Find a date) |
-| `PATCH /nights/:id` | Organiser or admin | Edit, lock, unlock, cancel; lock is refused while finding a date |
-| `GET /nights/:id` | Member | Night, suggestions, attendee names, per-game rank and teacher counts; while finding a date, the options with their Yes, Maybe and Best for me counts and Enough marks, and the caller’s own answers |
+| `PATCH /nights/:id` | Organiser or admin | Edit, lock, unlock, cancel; lock is refused while finding a date; I can host on or off only while finding a date |
+| `GET /nights/:id` | Member | Night, suggestions, attendee names, per-game rank and teacher counts; while finding a date, the options with their Yes, Maybe and Best for me counts and Enough marks, and the caller’s own answers; with I can host on, each option’s host count, and its hosts’ names for the organiser and admins only |
 | `PUT /nights/:id/date-options` | Organiser or admin | Replace the options while finding a date: options kept keep their answers, removed ones lose them |
-| `PUT /nights/:id/my-date-answers` | Member (self) | Own answer to every option and the Best for me mark, in one transaction, while finding a date |
+| `PUT /nights/:id/my-date-answers` | Member (self) | Own answer to every option, the Best for me mark and any I can host ticks, in one transaction, while finding a date |
 | `POST /nights/:id/pick-date` | Organiser or admin | Pick an option, with a location if the night has none; turns answers into attendance in one transaction |
 | `GET /nights/:id/responses` | Organiser or admin | Full preferences, for the optimiser |
 | `POST /nights/:id/suggestions` | Member | Add a game |

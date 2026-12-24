@@ -68,6 +68,9 @@ export async function fakeWorker(
   let options: { id: string; startsAt: string }[] = []
   let answers = new Map<string, Answer>()
   let best: string | null = null
+  /** Whether the poll takes I can host, and the dates the player can host (FR-DP-10). */
+  let hosting = false
+  let hosts = new Set<string>()
   let plan: { tables: PlanTable[]; published: PlanTable[] | null } | null = null
 
   const addNight = (id: string, startsAt: string | null, location: string | null) =>
@@ -121,6 +124,14 @@ export async function fakeWorker(
       enough: false,
       myAnswer: answers.get(id) ?? null,
       myBest: best === id,
+      // As the Worker has it: counts while the poll takes I can host, and names only for whoever manages.
+      ...(hosting
+        ? {
+            hosts: hosts.has(id) ? 1 : 0,
+            myHost: hosts.has(id),
+            ...(manages ? { hostNames: hosts.has(id) ? [player.displayName] : [] } : {}),
+          }
+        : {}),
     }))
   const detail = (id: string) => {
     const { status } = nights.get(id)!
@@ -145,6 +156,7 @@ export async function fakeWorker(
       canRespond: open && (!finding || [...answers.values()].some(answer => answer !== 'no')),
       canSuggest: finding ? [...answers.values()].includes('yes') : open && attendance === 'yes',
       dateOptions: dateOptions(),
+      hosting,
       canEdit: manages && status !== 'cancelled',
       canPlan: manages && !finding && status !== 'cancelled',
       tablesPublished: plan?.published != null,
@@ -175,9 +187,11 @@ export async function fakeWorker(
         startsAt?: string
         location?: string
         dateOptions?: typeof options
+        hosting?: boolean
       }
       addNight(made.id, made.startsAt ?? null, made.location ?? null)
       options = made.dateOptions ?? []
+      hosting = made.hosting === true
       return route.fulfill(json(201, detail(made.id)))
     }
     if (pathname === '/nights') return route.fulfill(json(200, [...nights.keys()].map(summary)))
@@ -211,9 +225,14 @@ export async function fakeWorker(
       return route.fulfill(json(200, detail(id)))
     }
     if (pathname.endsWith('/my-date-answers')) {
-      const saved = request.postDataJSON() as { answers: { optionId: string; answer: Answer }[]; best: string | null }
+      const saved = request.postDataJSON() as {
+        answers: { optionId: string; answer: Answer; canHost?: boolean }[]
+        best: string | null
+      }
+      if (!hosting && saved.answers.some(({ canHost }) => canHost)) return route.fulfill(json(409, { error: 'hosting-off' }))
       answers = new Map(saved.answers.map(({ optionId, answer }) => [optionId, answer]))
       best = saved.best
+      hosts = new Set(saved.answers.filter(({ canHost }) => canHost).map(({ optionId }) => optionId))
       return route.fulfill(json(200, detail(id)))
     }
     if (pathname.endsWith('/pick-date')) {
@@ -225,6 +244,7 @@ export async function fakeWorker(
       options = []
       answers = new Map()
       best = null
+      hosts = new Set()
       return route.fulfill(json(200, detail(id)))
     }
     if (pathname.endsWith('/plan')) return route.fulfill(json(200, seenTables()))
@@ -239,7 +259,13 @@ export async function fakeWorker(
       return route.fulfill(json(200, { notReplied: ['Gus L', 'Hana J'], plan }))
     }
     if (request.method() === 'PATCH') {
-      const change = request.postDataJSON() as { locked?: boolean; location?: string; cancel?: boolean }
+      const change = request.postDataJSON() as { locked?: boolean; location?: string; cancel?: boolean; hosting?: boolean }
+      if (change.hosting !== undefined) {
+        // Turning it off clears every tick, as the Worker does.
+        hosting = change.hosting
+        if (!hosting) hosts = new Set()
+        return route.fulfill(json(200, detail(id)))
+      }
       if (change.location !== undefined && !change.cancel && change.locked === undefined) {
         nights.set(id, { ...night, location: change.location })
         return route.fulfill(json(200, detail(id)))

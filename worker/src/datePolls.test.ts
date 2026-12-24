@@ -570,3 +570,128 @@ describe('deleting a player', () => {
     expect(left?.n).toBe(0)
   })
 })
+
+describe('I can host (FR-DP-10)', () => {
+  /** Saves answers with I can host ticked on the options in `hosts`. */
+  const offer = (player: Player, nightId: string, answers: [string, string][], hosts: string[]) =>
+    send(worker.fetch, 'PUT', `/nights/${nightId}/my-date-answers`, player, {
+      answers: answers.map(([optionId, reply]) => ({ optionId, answer: reply, canHost: hosts.includes(optionId) })),
+      best: null,
+    })
+  const hostPoll = () => createPoll(undefined, { hosting: true })
+
+  it('is off on a new poll unless turned on, and says nothing of hosts while off', async () => {
+    const { nightId } = await createPoll()
+    const night = await read(ann, nightId)
+    expect(night.hosting).toBe(false)
+    for (const date of night.dateOptions) {
+      expect(date).not.toHaveProperty('hosts')
+      expect(date).not.toHaveProperty('hostNames')
+    }
+    expect((await read(ann, (await hostPoll()).nightId)).hosting).toBe(true)
+  })
+
+  it('refuses a host tick while the poll has I can host off, and saves none of the answers', async () => {
+    const { nightId, options } = await createPoll()
+    const response = await offer(ann, nightId, [[options[0]!.id, 'yes']], [options[0]!.id])
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'hosting-off' })
+    expect((await read(ann, nightId)).dateOptions[0]!.myAnswer).toBeNull()
+  })
+
+  it('refuses a host tick beside a No', async () => {
+    const { nightId, options } = await hostPoll()
+    expect((await offer(ann, nightId, [[options[0]!.id, 'no']], [options[0]!.id])).status).toBe(400)
+  })
+
+  it('gives members counts and their own tick, never names', async () => {
+    const { nightId, options } = await hostPoll()
+    const [first, second] = options as [Poll['options'][0], Poll['options'][0]]
+    expect((await offer(ann, nightId, [[first.id, 'yes'], [second.id, 'maybe']], [first.id, second.id])).status).toBe(200)
+    expect((await offer(ben, nightId, [[first.id, 'maybe']], [first.id])).status).toBe(200)
+
+    const response = await get(ann, `/nights/${nightId}`)
+    const text = await response.text()
+    const night = JSON.parse(text) as NightDetail
+    expect(night.dateOptions.slice(0, 2).map(({ hosts, myHost }) => ({ hosts, myHost }))).toEqual([
+      { hosts: 2, myHost: true },
+      { hosts: 1, myHost: true },
+    ])
+    for (const date of night.dateOptions) expect(date).not.toHaveProperty('hostNames')
+    // The other host's name is nowhere in what a plain member gets, nor their own.
+    expect(text).not.toContain('Ben M')
+    expect(text).not.toContain('Ann L')
+    // Nor in what the answer itself sends back, or the night list.
+    const saved = await (await offer(ben, nightId, [[first.id, 'maybe']], [first.id])).text()
+    expect(saved).not.toContain('Ann L')
+    expect(JSON.stringify(await list(ben))).not.toContain('Ann L')
+  })
+
+  it('names the hosts of each date to the organiser and to group admins', async () => {
+    const { nightId, options } = await hostPoll()
+    const [first] = options as [Poll['options'][0]]
+    await offer(ann, nightId, [[first.id, 'yes']], [first.id])
+    await offer(ben, nightId, [[first.id, 'maybe']], [first.id])
+    for (const manager of [sam, group.admin]) {
+      const [date] = (await read(manager, nightId)).dateOptions
+      expect(date).toMatchObject({ hosts: 2, myHost: false, hostNames: ['Ann L', 'Ben M'] })
+    }
+  })
+
+  it('clears a host tick when that date changes to No', async () => {
+    const { nightId, options } = await hostPoll()
+    const [first] = options as [Poll['options'][0]]
+    await offer(ann, nightId, [[first.id, 'yes']], [first.id])
+    // The answers are saved whole: a No goes without a tick, so the tick goes.
+    expect((await offer(ann, nightId, [[first.id, 'no']], [])).status).toBe(200)
+    expect((await read(sam, nightId)).dateOptions[0]).toMatchObject({ hosts: 0, hostNames: [] })
+  })
+
+  it('lets the organiser turn it on and off on Edit poll, and turning it off clears every tick', async () => {
+    const { nightId, options } = await createPoll()
+    const [first] = options as [Poll['options'][0]]
+    const on = await patch(sam, nightId, { hosting: true })
+    expect(on.status).toBe(200)
+    expect(((await on.json()) as NightDetail).hosting).toBe(true)
+    await offer(ann, nightId, [[first.id, 'yes']], [first.id])
+    expect((await read(sam, nightId)).dateOptions[0]!.hosts).toBe(1)
+
+    const off = await patch(group.admin, nightId, { hosting: false })
+    expect(off.status).toBe(200)
+    expect(((await off.json()) as NightDetail).hosting).toBe(false)
+    const ticks = await (await db())
+      .prepare('SELECT COUNT(*) AS n FROM date_answers WHERE night_id = ? AND can_host = 1')
+      .bind(nightId)
+      .first<{ n: number }>()
+    expect(ticks?.n).toBe(0)
+    // The answer itself stays.
+    expect((await read(ann, nightId)).dateOptions[0]!.myAnswer).toBe('yes')
+    // Turned on again, no one is a host until they tick again.
+    await patch(sam, nightId, { hosting: true })
+    expect((await read(sam, nightId)).dateOptions[0]).toMatchObject({ hosts: 0, hostNames: [] })
+  })
+
+  it('is changed only by the organiser and admins, and only while the date is open', async () => {
+    const { nightId, options } = await createPoll()
+    expect((await patch(ann, nightId, { hosting: true })).status).toBe(403)
+    await pick(sam, nightId, { optionId: options[0]!.id, location: 'Home' })
+    const late = await patch(sam, nightId, { hosting: true })
+    expect(late.status).toBe(409)
+    expect(await late.json()).toEqual({ error: 'not-finding-date' })
+  })
+
+  it('deletes the host ticks with the other answers when the date is picked', async () => {
+    const { nightId, options } = await hostPoll()
+    const [first] = options as [Poll['options'][0]]
+    await offer(ann, nightId, [[first.id, 'yes']], [first.id])
+    expect((await pick(sam, nightId, { optionId: first.id, location: "Ann L's" })).status).toBe(200)
+    const left = await (await db())
+      .prepare('SELECT COUNT(*) AS n FROM date_answers WHERE night_id = ?')
+      .bind(nightId)
+      .first<{ n: number }>()
+    expect(left?.n).toBe(0)
+    const night = await read(sam, nightId)
+    expect(night.location).toBe("Ann L's")
+    expect(night.dateOptions).toEqual([])
+  })
+})

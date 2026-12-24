@@ -100,6 +100,7 @@ describe('POST /groups/:groupId/nights', () => {
       canRespond: true,
       canSuggest: false,
       dateOptions: [],
+      hosting: false,
       canEdit: true,
       canDelete: false,
       canPlan: true,

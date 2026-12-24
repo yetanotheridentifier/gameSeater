@@ -147,7 +147,7 @@ export const matrix: readonly MatrixRow[] = [
     }),
   },
   {
-    // Any member organises one finding a date too (FR-DP-1).
+    // Any member organises one finding a date too (FR-DP-1), and may let members offer to host (FR-DP-10).
     method: 'POST',
     path: '/groups/:groupId/nights',
     variant: 'find a date',
@@ -157,6 +157,7 @@ export const matrix: readonly MatrixRow[] = [
       body: {
         id: crypto.randomUUID(),
         timeZone: 'Europe/London',
+        hosting: true,
         dateOptions: [
           { id: crypto.randomUUID(), startsAt: tomorrow() },
           { id: crypto.randomUUID(), startsAt: inDays(2) },
@@ -228,10 +229,34 @@ export const matrix: readonly MatrixRow[] = [
     // Every member answers for themself (FR-DP-2).
     method: 'PUT',
     path: '/nights/:nightId/my-date-answers',
+    variant: 'answer',
     access: 'members',
     expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
     before: findADate,
     request: ({ params }) => ({ body: { answers: [{ optionId: params.optionId, answer: 'yes' }], best: params.optionId } }),
+  },
+  {
+    // Every member may offer to host a date while the poll takes I can host (FR-DP-10). Who sees the
+    // hosts' names is pinned in datePolls.test.ts: only the organiser and group admins.
+    method: 'PUT',
+    path: '/nights/:nightId/my-date-answers',
+    variant: 'I can host',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, removedMember: 404 },
+    before: findADateWithHosting,
+    request: ({ params }) => ({
+      body: { answers: [{ optionId: params.optionId, answer: 'yes', canHost: true }], best: null },
+    }),
+  },
+  {
+    // The night's organiser and group admins turn I can host on and off (FR-DP-10).
+    method: 'PATCH',
+    path: '/nights/:nightId',
+    variant: 'I can host while finding a date',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
+    before: findADate,
+    request: () => ({ body: { hosting: true } }),
   },
   {
     // The night's organiser and group admins pick the date (FR-DP-6).
@@ -367,6 +392,13 @@ async function findADate({ harness }: CallerContext, { params }: CallerIdentity)
       at,
     ),
   ])
+}
+
+/** As `findADate`, with the poll taking I can host (FR-DP-10). */
+async function findADateWithHosting(context: CallerContext, identity: CallerIdentity): Promise<void> {
+  await findADate(context, identity)
+  const { DB } = await context.harness.getWorker<Env>().getEnv()
+  await DB.prepare('UPDATE nights SET hosting = 1 WHERE id = ?').bind(identity.params.nightId!).run()
 }
 
 /** The caller says Yes to the night in the path. A caller who is no member is refused, and no matter. */

@@ -80,6 +80,7 @@ describe('seed runner', () => {
       { name: '0006_responses.sql' },
       { name: '0007_plans.sql' },
       { name: '0008_date_polls.sql' },
+      { name: '0009_i_can_host.sql' },
     ])
   })
 
