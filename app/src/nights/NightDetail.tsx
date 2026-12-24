@@ -178,6 +178,9 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
   const coming = comingCounts(night)
   const locked = night.status === 'locked'
   const finding = findingDate(night)
+  // Your dates is how anyone, the organiser included, starts answering a poll. canRespond is false until
+  // there is a Yes or Maybe, so it cannot gate it: only a date still to come can.
+  const datesToAnswer = finding && night.dateOptions.some(({ startsAt }) => startsAt > new Date().toISOString())
   const replies = night.attendees.length + night.declined
   const { yourTable } = night
   /** Coming, or perhaps, but at no table members can see. Only this player's own reply and seat say so. */
@@ -301,7 +304,7 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
         )}
         <Games night={night} player={player} api={api} onChanged={setNight} onRankGame={rank => setOver({ rank })} />
       </div>
-      {(night.canRespond || locked) && (
+      {(finding ? datesToAnswer : night.canRespond || locked) && (
         <div className="border-t border-separator bg-surface px-4 py-2">
           <button
             type="button"
