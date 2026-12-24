@@ -153,7 +153,10 @@ player's own answers (`DateOptionList`), Your dates (`YourDates`, which saves ev
 this date (`PickDate`). The night list shows the number of options in place of a day. For a poll the Worker's
 list also sends `earliestOptionAt` (the earliest option still to come, or `null`) and `answeredAnyDate`
 (whether the caller has answered any option), both optional in the schema; the row reads "Find a date · from
-Sun 11 Jan" in the viewer's time zone, and shows Reply until the caller has answered a date.
+Sun 11 Jan", and shows Reply until the caller has answered a date. A poll's night (list and detail) also sends
+`timeZone`, the zone it was made in, again optional; every date a poll shows (the list row, the options, Your
+dates, Pick this date) is written in that zone whoever reads it, and in the viewer's zone only when a Worker
+sends none. A night with a date still shows its time in the viewer's zone (NFR-12).
 
 ## Game suggestions
 

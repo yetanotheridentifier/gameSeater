@@ -34,7 +34,8 @@ export const startsAtSchema = z.iso.datetime({ precision: 3 })
 /**
  * The shape of an IANA time zone name. Not checked against a list, since the phone's list can be
  * newer than the server's. It is the zone the night was made in, whose midnight ends its day
- * (`nightIsPast`); times are shown in the viewer's zone.
+ * (`nightIsPast`); times are shown in the viewer's zone, except the dates of a poll, which are shown in
+ * this one.
  */
 export const timeZoneSchema = z
   .string()
@@ -138,6 +139,11 @@ export const nightSummarySchema = z.object({
   earliestOptionAt: startsAtSchema.nullable().optional(),
   /** Only in the list, for a night finding a date: whether the caller has answered any of its options. */
   answeredAnyDate: z.boolean().optional(),
+  /**
+   * Only for a night finding a date: the zone it was made in, which writes every date of its poll
+   * (`nightTime`). Optional so a night from before it was sent still reads, in the viewer's zone.
+   */
+  timeZone: timeZoneSchema.optional(),
 })
 export type NightSummary = z.infer<typeof nightSummarySchema>
 export const nightListSchema = z.array(nightSummarySchema)
@@ -277,18 +283,29 @@ export function parseNightPath(path: string): string | 'invalid' | null {
 
 export type NightTime = { weekday: string; day: string; month: string; time: string; date: string }
 
-/** A start time in the viewer's zone (or `timeZone`) and 24-hour time (NFR-12): `Thu 7 Jan`, `19:00`. */
+/**
+ * A start time in the viewer's zone (or `timeZone`) and 24-hour time (NFR-12): `Thu 7 Jan`, `19:00`. A
+ * zone this runtime does not know reads in the viewer's.
+ */
 export function nightTime(startsAt: string, timeZone?: string): NightTime {
-  // en-US only for its three-letter month names (en-GB writes "Sept"); the order here is our own.
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(startsAt))
+  const format = (zone?: string) =>
+    // en-US only for its three-letter month names (en-GB writes "Sept"); the order here is our own.
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+  let formatter: Intl.DateTimeFormat
+  try {
+    formatter = format(timeZone)
+  } catch {
+    formatter = format()
+  }
+  const parts = formatter.formatToParts(new Date(startsAt))
   const part = (type: string) => parts.find(candidate => candidate.type === type)?.value ?? ''
   const [weekday, day, month] = [part('weekday'), part('day'), part('month')]
   return { weekday, day, month, time: `${part('hour')}:${part('minute')}`, date: `${weekday} ${day} ${month}` }

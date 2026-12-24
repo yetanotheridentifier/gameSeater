@@ -28,15 +28,18 @@ export function comingCounts({ attendees }: NightDetail): { yes: number; maybe: 
   return { yes, maybe: attendees.length - yes }
 }
 
-/** One date option as a line: "Thu 8 Jan · 19:00". */
-export function optionText(startsAt: string): string {
-  const { date, time } = nightTime(startsAt)
+/**
+ * One date option as a line: "Thu 8 Jan · 19:00". A poll's dates are written in the night's zone, its
+ * `timeZone`, whoever reads them.
+ */
+export function optionText(startsAt: string, timeZone?: string): string {
+  const { date, time } = nightTime(startsAt, timeZone)
   return `${date} · ${time}`
 }
 
 /** The same, as a label that reads aloud: "Thu 8 Jan, 19:00". */
-export function optionLabel(startsAt: string): string {
-  const { date, time } = nightTime(startsAt)
+export function optionLabel(startsAt: string, timeZone?: string): string {
+  const { date, time } = nightTime(startsAt, timeZone)
   return `${date}, ${time}`
 }
 

@@ -206,7 +206,7 @@ function NightRow({ night, upcoming, onOpen }: { night: NightSummary; upcoming: 
 }
 
 /** The line under a night finding a date: "Find a date · from Sun 11 Jan", or "No date picked" once past. */
-function findingText({ earliestOptionAt }: NightSummary, upcoming: boolean): string {
+function findingText({ earliestOptionAt, timeZone }: NightSummary, upcoming: boolean): string {
   if (!upcoming) return 'No date picked'
-  return earliestOptionAt ? `Find a date · from ${nightTime(earliestOptionAt).date}` : 'Find a date'
+  return earliestOptionAt ? `Find a date · from ${nightTime(earliestOptionAt, timeZone).date}` : 'Find a date'
 }
