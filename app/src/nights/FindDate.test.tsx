@@ -204,9 +204,23 @@ describe('A night finding a date (S6)', () => {
   })
 
   it('offers no Your dates once every date has passed', async () => {
-    const over = poll({ canRespond: false, canSuggest: false })
+    const gone = options().map(o => ({ ...o, startsAt: at(2020, 1, 8, 19) }))
+    const over = poll({ canRespond: false, canSuggest: false, dateOptions: gone })
     await openNight(fakeApi(over))
     expect(screen.queryByRole('button', { name: 'Your dates' })).toBeNull()
+  })
+
+  it.each([
+    ['a member who has answered no date', {}],
+    ['the organiser', { canEdit: true }],
+    ['an admin who has said No to every date', { canEdit: true, dateOptions: options().map(o => ({ ...o, myAnswer: 'no' as const, myBest: false })) }],
+  ])('offers Your dates to %s, who cannot rank yet, apart from Pick', async (_who, overrides) => {
+    const unanswered = options().map(o => ({ ...o, myAnswer: null, myBest: false }))
+    const night = poll({ canRespond: false, canSuggest: false, dateOptions: unanswered, ...overrides })
+    await openNight(fakeApi(night))
+    expect(button('Your dates')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Rank games/ })).toBeNull()
+    expect(screen.queryAllByRole('button', { name: /^Pick / })).toHaveLength(night.canEdit ? 3 : 0)
   })
 
   it('shares like any night', async () => {

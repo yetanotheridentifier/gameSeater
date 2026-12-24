@@ -8,7 +8,7 @@ import { expect, test } from './fixtures.ts'
 
 test.use({ timezoneId: 'Europe/London' })
 
-test('an organiser makes a poll, a member answers it, the organiser picks, and the answer is the attendance', async ({
+test('an organiser makes a poll, answers it on Your dates before anyone else, then picks, and the answer is the attendance', async ({
   page,
 }) => {
   const { requests } = await fakeWorker(page)
@@ -39,7 +39,8 @@ test('an organiser makes a poll, a member answers it, the organiser picks, and t
     dateOptions: [{ startsAt: '2099-07-08T18:00:00.000Z' }, { startsAt: '2099-07-09T18:30:00.000Z' }],
   })
 
-  // The member answers: Yes to the first, Maybe to the second, and the first is Best for me.
+  // The organiser has answered nothing yet, and still gets Your dates (the Worker gives no canRespond until a Yes or Maybe).
+  // They answer: Yes to the first, Maybe to the second, and the first is Best for me.
   await page.getByRole('button', { name: 'Your dates' }).click()
   await page.getByRole('group', { name: 'Wed 8 Jul, 19:00' }).getByRole('button', { name: 'Yes' }).click()
   await page.getByRole('group', { name: 'Wed 8 Jul, 19:00' }).getByRole('button', { name: 'Best for me' }).click()

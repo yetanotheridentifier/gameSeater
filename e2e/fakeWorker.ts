@@ -141,7 +141,8 @@ export async function fakeWorker(
             ? [{ displayName: player.displayName, attendance }]
             : [],
       declined: attendance === 'no' ? 1 : 0,
-      canRespond: open,
+      // As the Worker has it: while finding a date, a response needs a Yes or Maybe to some date.
+      canRespond: open && (!finding || [...answers.values()].some(answer => answer !== 'no')),
       canSuggest: finding ? [...answers.values()].includes('yes') : open && attendance === 'yes',
       dateOptions: dateOptions(),
       canEdit: manages && status !== 'cancelled',
