@@ -476,6 +476,47 @@ describe('PATCH /nights/:nightId while the date is open', () => {
   })
 })
 
+describe('GET /nights with nights finding a date: earliest date and whether I have answered', () => {
+  it('sends the earliest option still to come and whether the caller has answered any, and nothing for a dated night', async () => {
+    const dated = crypto.randomUUID()
+    await send(worker.fetch, 'POST', `/groups/${group.groupId}/nights`, sam, {
+      id: dated,
+      startsAt: fromNow(60),
+      timeZone: 'Europe/London',
+      location: 'Home',
+    })
+    const poll = await createPoll([option(10), option(50), option(200)])
+    await moveOption(poll.options[0]!.id, new Date(Date.now() - 30 * HOUR).toISOString())
+    const entry = async (player: Player, id: string) => (await list(player)).find(night => night.id === id)!
+
+    expect(await entry(ann, poll.nightId)).toMatchObject({
+      earliestOptionAt: poll.options[1]!.startsAt,
+      answeredAnyDate: false,
+    })
+    const datedEntry = await entry(ann, dated)
+    expect(datedEntry.earliestOptionAt).toBeUndefined()
+    expect(datedEntry.answeredAnyDate).toBeUndefined()
+
+    expect((await answer(ann, poll.nightId, [[poll.options[2]!.id, 'no']])).status).toBe(200)
+    expect(await entry(ann, poll.nightId)).toMatchObject({ answeredAnyDate: true })
+    expect(await entry(ben, poll.nightId)).toMatchObject({ answeredAnyDate: false })
+  })
+
+  it('has no earliest date once every option has passed', async () => {
+    const poll = await createPoll([option(10), option(50)])
+    for (const { id } of poll.options) await moveOption(id, new Date(Date.now() - 2 * HOUR).toISOString())
+    const [entry] = await list(ann, '?to=now')
+    expect(entry).toMatchObject({ id: poll.nightId, earliestOptionAt: null })
+  })
+
+  it('sends a member of another group nothing of it', async () => {
+    const poll = await createPoll()
+    const outsider = (await createGroup(worker, 'Other Group')).admin
+    expect((await list(outsider)).some(night => night.id === poll.nightId)).toBe(false)
+    expect((await list(outsider, '?to=now')).some(night => night.id === poll.nightId)).toBe(false)
+  })
+})
+
 describe('GET /nights with nights finding a date', () => {
   it('lists one under Upcoming by its earliest option still to come, and under Past once every option has passed', async () => {
     const dated = crypto.randomUUID()
