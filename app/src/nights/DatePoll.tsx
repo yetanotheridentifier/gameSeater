@@ -115,7 +115,7 @@ export function DateOptionList({
             )}
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5 text-body whitespace-nowrap">
-                {optionText(option.startsAt)}
+                {optionText(option.startsAt, night.timeZone)}
                 {option.myBest && (
                   <span role="img" aria-label="Best for me" className="text-accent">
                     <Star filled />
@@ -131,7 +131,7 @@ export function DateOptionList({
             {onPick && option.startsAt > now && (
               <button
                 type="button"
-                aria-label={`Pick ${optionLabel(option.startsAt)}`}
+                aria-label={`Pick ${optionLabel(option.startsAt, night.timeZone)}`}
                 className="flex min-h-touch-min flex-none items-center text-callout font-semibold text-accent focus-visible:outline-2 focus-visible:outline-focus"
                 onClick={() => onPick(option)}
               >
@@ -215,9 +215,9 @@ export function YourDates({
         {night.dateOptions.map(({ id, startsAt }) => {
           const answer = draft.answers.get(id) ?? null
           return (
-            <div key={id} role="group" aria-label={optionLabel(startsAt)} className="flex flex-col gap-1 rounded-md bg-surface py-1 pr-3 pl-4 pb-3">
+            <div key={id} role="group" aria-label={optionLabel(startsAt, night.timeZone)} className="flex flex-col gap-1 rounded-md bg-surface py-1 pr-3 pl-4 pb-3">
               <div className="flex min-h-touch-min items-center gap-2">
-                <span className="flex-1 text-headline">{optionText(startsAt)}</span>
+                <span className="flex-1 text-headline">{optionText(startsAt, night.timeZone)}</span>
                 {answer && answer !== 'no' && (
                   <button
                     type="button"
@@ -316,7 +316,7 @@ export function PickDate({
   const hintId = useId()
   const hostsId = useId()
   const parsed = locationSchema.safeParse(location)
-  const { date, time } = nightTime(option.startsAt)
+  const { date, time } = nightTime(option.startsAt, night.timeZone)
   const hosts = option.hostNames ?? []
 
   async function pick() {

@@ -46,6 +46,7 @@ type SummaryRow = {
   group_id: string
   group_name: string
   starts_at_utc: string | null
+  tz: string
   location: string | null
   status: NightSummary['status']
   option_count: number
@@ -53,7 +54,7 @@ type SummaryRow = {
 }
 
 /** Goes with `OWN_REPLY`, which gives the viewer's own reply. */
-const SUMMARY_COLUMNS = `n.id, n.group_id, g.name AS group_name, n.starts_at_utc, n.location, n.status,
+const SUMMARY_COLUMNS = `n.id, n.group_id, g.name AS group_name, n.starts_at_utc, n.tz, n.location, n.status,
   (SELECT COUNT(*) FROM date_options o WHERE o.night_id = n.id) AS option_count, own.attendance AS my_attendance`
 const OWN_REPLY = 'LEFT JOIN responses own ON own.night_id = n.id AND own.player_id = m.player_id'
 
@@ -66,6 +67,8 @@ const summary = (row: SummaryRow): NightSummary => ({
   status: row.status,
   dateOptionCount: row.option_count,
   myAttendance: row.my_attendance,
+  // Only a poll shows its dates in the night's zone.
+  ...(row.starts_at_utc === null ? { timeZone: row.tz } : {}),
 })
 
 /**
@@ -99,14 +102,14 @@ type ReplyRow = { display_name: string; attendance: Reply }
 export async function seenNight(db: D1Database, nightId: string, playerId: string): Promise<SeenNight | undefined> {
   const row = await db
     .prepare(
-      `SELECT ${SUMMARY_COLUMNS}, n.tz, n.organiser_id, n.updated_at, n.hosting, m.role FROM nights n
+      `SELECT ${SUMMARY_COLUMNS}, n.organiser_id, n.updated_at, n.hosting, m.role FROM nights n
        JOIN groups g ON g.id = n.group_id
        JOIN memberships m ON m.group_id = n.group_id AND m.player_id = ? AND m.removed_at IS NULL
        ${OWN_REPLY}
        WHERE n.id = ?`,
     )
     .bind(playerId, nightId)
-    .first<SummaryRow & { tz: string; organiser_id: string; updated_at: string; hosting: number; role: Role }>()
+    .first<SummaryRow & { organiser_id: string; updated_at: string; hosting: number; role: Role }>()
   if (!row) return undefined
   const [gameRows, replyRows, optionRows, answerRows] = await db.batch([
     db
@@ -238,7 +241,7 @@ nights.get('/nights', requirePlayer, async c => {
   const at = new Date()
   const past = which.data === 'past'
   const { results } = await c.env.DB.prepare(
-    `SELECT ${SUMMARY_COLUMNS}, n.tz,
+    `SELECT ${SUMMARY_COLUMNS},
        (SELECT MIN(o.starts_at_utc) FROM date_options o WHERE o.night_id = n.id AND o.starts_at_utc > ?3) AS next_option,
        (SELECT MAX(o.starts_at_utc) FROM date_options o WHERE o.night_id = n.id) AS last_option,
        EXISTS (SELECT 1 FROM date_answers a WHERE a.night_id = n.id AND a.player_id = m.player_id) AS answered_any
@@ -249,7 +252,7 @@ nights.get('/nights', requirePlayer, async c => {
        AND (n.starts_at_utc IS NULL OR ${past ? 'n.starts_at_utc < ?3' : 'n.starts_at_utc >= ?2'})`,
   )
     .bind(c.var.player.id, certainlyPastBefore(at), at.toISOString())
-    .all<SummaryRow & { tz: string; next_option: string | null; last_option: string | null; answered_any: number }>()
+    .all<SummaryRow & { next_option: string | null; last_option: string | null; answered_any: number }>()
   const placed = results.flatMap(row => {
     const isPast =
       row.starts_at_utc === null

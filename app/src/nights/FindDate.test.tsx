@@ -677,3 +677,55 @@ describe('My response while finding a date (S9, FR-DP-3)', () => {
     expect(screen.queryByRole('button', { name: /^Rank games/ })).toBeNull()
   })
 })
+
+describe("Poll dates use the night's time zone (viewed from another zone)", () => {
+  // 00:30 on Mon 13 Jul in London (BST) is 19:30 on Sun 12 Jul in New York.
+  const LATE = '2099-07-12T23:30:00.000Z'
+  const londonPoll = (overrides: Partial<NightDetail> = {}) =>
+    poll({
+      canEdit: true,
+      timeZone: 'Europe/London',
+      dateOptions: [option(OPT1, LATE, { myAnswer: 'yes' }), option(OPT2, '2099-07-14T18:00:00.000Z')],
+      ...overrides,
+    })
+  beforeEach(() => {
+    vi.stubEnv('TZ', 'America/New_York')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('writes the night list "from" on the night\'s date, not the viewer\'s', async () => {
+    const api = fakeApi()
+    api.listNights.mockImplementation(async () => [
+      summary({ earliestOptionAt: LATE, timeZone: 'Europe/London', answeredAnyDate: true }),
+    ])
+    render(<Nights player={me} api={api} />)
+    const row = (await screen.findAllByRole('button', { name: /Thursday Games/ }))[0]!
+    expect(row.textContent).toBe('3 datesThursday GamesFind a date · from Mon 13 Jul')
+  })
+
+  it('still reads a list that sends no zone, in the viewer\'s', async () => {
+    const api = fakeApi()
+    api.listNights.mockImplementation(async () => [summary({ earliestOptionAt: LATE, answeredAnyDate: true })])
+    render(<Nights player={me} api={api} />)
+    const row = (await screen.findAllByRole('button', { name: /Thursday Games/ }))[0]!
+    expect(row.textContent).toBe('3 datesThursday GamesFind a date · from Sun 12 Jul')
+  })
+
+  it('lists the options on the night, and Pick this date shows the option, in the night\'s zone', async () => {
+    await openNight(fakeApi(londonPoll()), 2)
+    expect(screen.getByText('Mon 13 Jul · 00:30')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Pick Mon 13 Jul, 00:30' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Pick Mon 13 Jul, 00:30' }))
+    const sheet = screen.getByRole('dialog', { name: 'Pick this date' })
+    expect(within(sheet).getByText('Mon 13 Jul')).toBeTruthy()
+    expect(within(sheet).getByText('00:30')).toBeTruthy()
+  })
+
+  it('shows Your dates in the night\'s zone', async () => {
+    await openNight(fakeApi(londonPoll()), 2)
+    press('Your dates')
+    expect(await screen.findByRole('group', { name: 'Mon 13 Jul, 00:30' })).toBeTruthy()
+  })
+})
