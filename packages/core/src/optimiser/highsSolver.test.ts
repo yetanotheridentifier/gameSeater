@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { bruteForceStage1, bruteForceStage2 } from './bruteForce.ts'
+import { bruteForceStage1, bruteForceStage2, isFeasibleSeating } from './bruteForce.ts'
 import { game, maybe, yes } from './fixtures.ts'
 import { createHighsSolver, createHighsStage2Solver, highsSolver, highsStage2Solver } from './highsSolver.ts'
+import { scoreSeating } from './score.ts'
 import { softenedContract, SOFTENED_ORACLE_SHAPE } from './softenedContract.ts'
 import { expectSameResult, ORACLE_SHAPE, solverContract } from './solverContract.ts'
 import { STAGE2_ORACLE_SHAPE, stage2Contract } from './stage2Contract.ts'
@@ -51,6 +52,47 @@ describe('HiGHS tie-break passes', () => {
       weights: { deviation: 3, unranked: 10 },
     }
     expectSameResult(await highsSolver.solve(input), bruteForceStage1(input))
+  })
+})
+
+describe('HiGHS stage 1 optimum', () => {
+  // Found by the oracle property (λ 3, M 10; every game 2 to 3 players). Six players at games of at
+  // most 3 means two tables of 3 or three of 2. The best is g0{p1,p3,p5} g1{p0,p2,p4}: ranks
+  // 1 + 1 + 1 + 1 + 1 = 5, deviation |3 - 2| + |3 - 3| = 1, p5's unranked seat: 5 + 3 + 10 = 18.
+  // p1 and p3 teach g0, p0 teaches g1. Moving p5 to g1 sends p2 or p4 to g0 at rank 2 (19); three
+  // tables of 2 need p1 at g2, and the best of those, g2{p1,p5} g1{p0,p2} g0{p3,p4}, is 7 + 6 + 10 =
+  // 23. HiGHS once returned the 19.
+  it('finds the best plan of six players at two tables of three', async () => {
+    const input = {
+      games: [game('g1', 0, 3, 2, 3), game('g0', 0, 2, 2, 3), game('g2', 0, 3, 2, 3)],
+      players: [
+        yes('p0', 'g1*', 'g2'),
+        yes('p2', 'g1', 'g0'),
+        yes('p4', 'g1', 'g0*'),
+        yes('p3', 'g0*', 'g1*'),
+        yes('p1', 'g0*', 'g2*'),
+        yes('p5'),
+      ],
+      weights: { deviation: 3, unranked: 10 },
+    }
+    const best = new Map([
+      ['p1', 'g0'], ['p3', 'g0'], ['p5', 'g0'],
+      ['p0', 'g1'], ['p2', 'g1'], ['p4', 'g1'],
+    ])
+    expect(isFeasibleSeating(input, best)).toBe(true)
+    const expected = {
+      status: 'optimal',
+      plan: {
+        tables: [
+          { gameId: 'g0', playerIds: ['p1', 'p3', 'p5'] },
+          { gameId: 'g1', playerIds: ['p0', 'p2', 'p4'] },
+        ],
+        score: { rankSum: 5, deviation: 1, unrankedSeats: 1, total: 18 },
+      },
+    }
+    expect(scoreSeating(input, best)).toEqual(expected.plan.score)
+    expect(bruteForceStage1(input)).toEqual(expected)
+    expect(await highsSolver.solve(input)).toEqual(expected)
   })
 })
 

@@ -35,8 +35,17 @@ function loadHighs(): Promise<Highs> {
 const OPTIMAL = 7
 const INFEASIBLE = 8
 
-/** Exact optimum: no relative gap, so HiGHS proves the best total rather than one within 0.01%. */
-const OPTIONS = { output_flag: false, mip_rel_gap: 0 }
+/** HiGHS's bit for its "parallel rows and columns" presolve rule, in `presolve_rule_off`. */
+const PARALLEL_ROWS_AND_COLUMNS = 1 << 13
+
+/**
+ * Exact optimum: no relative gap, so HiGHS proves the best total rather than one within 0.01%.
+ *
+ * Presolve runs without its parallel rows and columns rule. With it, HiGHS has been seen to call a
+ * first solve optimal at a total 1 worse than a feasible plan reaches; with only that rule off it
+ * finds the plan, and costs far less time than presolve off.
+ */
+const OPTIONS = { output_flag: false, mip_rel_gap: 0, presolve_rule_off: PARALLEL_ROWS_AND_COLUMNS }
 
 /**
  * The objective-row slack in the tie-break passes. Totals are sums of ranks and λ and M multiples,
