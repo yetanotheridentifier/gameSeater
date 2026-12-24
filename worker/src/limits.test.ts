@@ -2,7 +2,14 @@ import { API_LIMITS } from '@gameseater/core'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { capReached } from './limits.ts'
-import { PASSING_TOKEN, randomIp, startWorker, type TestWorker } from './testWorker.ts'
+import {
+  inOneLimitWindow,
+  LIMIT_TEST_TIMEOUT_MS,
+  PASSING_TOKEN,
+  randomIp,
+  startWorker,
+  type TestWorker,
+} from './testWorker.ts'
 
 /**
  * The write limits (NFR-6, and the free-tier threats in requirements.md) against the Worker in the
@@ -96,17 +103,20 @@ describe('request body cap', () => {
 })
 
 describe('write rate limits', () => {
-  it('refuses the 61st write a minute from one IP with 429 and Retry-After, and lets other IPs write', async () => {
+  it('refuses the 61st write a minute from one IP with 429 and Retry-After, and lets other IPs write', { timeout: LIMIT_TEST_TIMEOUT_MS }, async () => {
     const ip = randomIp()
-    const statuses: number[] = []
-    for (let i = 0; i < 61; i++) {
-      const response = await worker.fetch('/players', { method: 'POST', headers: { 'CF-Connecting-IP': ip } })
-      statuses.push(response.status)
-    }
+    const { statuses, limited } = await inOneLimitWindow(async () => {
+      const statuses: number[] = []
+      for (let i = 0; i < 61; i++) {
+        const response = await worker.fetch('/players', { method: 'POST', headers: { 'CF-Connecting-IP': ip } })
+        statuses.push(response.status)
+      }
+      const limited = await worker.fetch('/players', { method: 'POST', headers: { 'CF-Connecting-IP': ip } })
+      return { statuses, limited }
+    })
     expect(statuses.filter(status => status === 429)).toHaveLength(1)
     expect(statuses[60]).toBe(429)
 
-    const limited = await worker.fetch('/players', { method: 'POST', headers: { 'CF-Connecting-IP': ip } })
     expect(limited.status).toBe(429)
     expect(limited.headers.get('Retry-After')).toBe('60')
     expect(await limited.json()).toEqual({ error: 'rate-limited' })
@@ -122,10 +132,14 @@ describe('write rate limits', () => {
     }
   })
 
-  it("refuses a player's 21st write a minute with 429, from whichever IP it comes", async () => {
+  it("refuses a player's 21st write a minute with 429, from whichever IP it comes", { timeout: LIMIT_TEST_TIMEOUT_MS }, async () => {
     const me = await registered()
-    for (let i = 0; i < 20; i++) expect((await rename(me)).status).toBe(200)
-    const limited = await rename(me)
+    const { statuses, limited } = await inOneLimitWindow(async () => {
+      const statuses: number[] = []
+      for (let i = 0; i < 20; i++) statuses.push((await rename(me)).status)
+      return { statuses, limited: await rename(me) }
+    })
+    expect(statuses).toEqual(Array(20).fill(200))
     expect(limited.status).toBe(429)
     expect(limited.headers.get('Retry-After')).toBe('60')
 

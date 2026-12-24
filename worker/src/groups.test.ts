@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createGroup, issueCreationCode, join, randomCode, register, send, type Player } from './groupFixtures.ts'
 import { hashSecret } from './identity.ts'
-import { PASSING_TOKEN, randomIp, startWorker, type TestWorker } from './testWorker.ts'
+import {
+  inOneLimitWindow,
+  LIMIT_TEST_TIMEOUT_MS,
+  PASSING_TOKEN,
+  randomIp,
+  startWorker,
+  type TestWorker,
+} from './testWorker.ts'
 
 /**
  * The group endpoints (FR-GR-1 to 5) against the Worker in the local Workers runtime, with a local D1
@@ -173,22 +180,25 @@ describe('invite links', () => {
     expect((await joinWith(sam, groupId, newCode)).status).toBe(200)
   })
 
-  it('refuse the 11th join attempt a minute from one IP with 429', async () => {
+  it('refuse the 11th join attempt a minute from one IP with 429', { timeout: LIMIT_TEST_TIMEOUT_MS }, async () => {
     const { groupId } = await createGroup(worker)
     const sam = await register(worker.fetch)
     const ip = randomIp()
-    const statuses: number[] = []
-    for (let attempt = 0; attempt < 11; attempt++) {
-      const response = await send(worker.fetch, 'POST', '/groups/join', sam, { groupId, code: randomCode() }, {
+    const { statuses, preview } = await inOneLimitWindow(async () => {
+      const statuses: number[] = []
+      for (let attempt = 0; attempt < 11; attempt++) {
+        const response = await send(worker.fetch, 'POST', '/groups/join', sam, { groupId, code: randomCode() }, {
+          'CF-Connecting-IP': ip,
+        })
+        statuses.push(response.status)
+      }
+      const preview = await send(worker.fetch, 'POST', '/groups/invite', undefined, { groupId, code: randomCode() }, {
         'CF-Connecting-IP': ip,
       })
-      statuses.push(response.status)
-    }
+      return { statuses, preview }
+    })
     expect(statuses.slice(0, 10)).toEqual(Array(10).fill(404))
     expect(statuses[10]).toBe(429)
-    const preview = await send(worker.fetch, 'POST', '/groups/invite', undefined, { groupId, code: randomCode() }, {
-      'CF-Connecting-IP': ip,
-    })
     expect(preview.status).toBe(429)
   })
 })

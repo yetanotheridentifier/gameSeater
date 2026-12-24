@@ -53,6 +53,32 @@ export function randomIp(): string {
   return `2001:db8::${randomBytes(2).toString('hex')}:${randomBytes(2).toString('hex')}`
 }
 
+/** How long a rate-limit test's burst of requests may take: Vitest's default test timeout. */
+const BURST_BUDGET_MS = 5_000
+
+/** Timeout for a test that uses `inOneLimitWindow`: the longest wait for a window, plus the burst. */
+export const LIMIT_TEST_TIMEOUT_MS = 2 * BURST_BUDGET_MS + 1_000
+
+/**
+ * Runs `burst` inside one rate-limit window. The local rate limiter counts per key in windows
+ * aligned to the wall clock (window number `floor(now / period)`), so a burst that crosses a
+ * minute boundary starts counting again part way, and the request that should be refused is let
+ * through. This waits for the next window when the current one has less than the burst's budget
+ * left, and fails, rather than letting a limit assertion fail misleadingly, if the burst still
+ * crossed a boundary.
+ */
+export async function inOneLimitWindow<T>(burst: () => Promise<T>, periodMs = 60_000): Promise<T> {
+  const left = periodMs - (Date.now() % periodMs)
+  if (left < BURST_BUDGET_MS) await new Promise(resolve => setTimeout(resolve, left + 50))
+  const window = Math.floor(Date.now() / periodMs)
+  const started = Date.now()
+  const result = await burst()
+  if (Math.floor(Date.now() / periodMs) !== window) {
+    throw new Error(`the burst took ${Date.now() - started} ms and crossed a rate-limit window boundary`)
+  }
+  return result
+}
+
 export type TestWorker = {
   harness: TestHarness
   /** `harness.fetch`, from a fresh client IP unless the request sets `CF-Connecting-IP`. */

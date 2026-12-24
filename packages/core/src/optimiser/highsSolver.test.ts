@@ -73,14 +73,24 @@ describe('HiGHS stage 2 over a table already above its maximum', () => {
   })
 })
 
-// The solver as shipped. Its properties run 100 inputs of up to 16 Yes players through HiGHS, which
-// takes a few seconds per property, hence the timeout.
+/**
+ * Per-test timeout for the property suites below, sized from measurements on a 16-core machine.
+ * A property's time is its number of solves: a stage 1 solve of a generated input takes 21 ms on
+ * average and at most 190 ms (300 inputs of up to 16 Yes players), so no few inputs dominate.
+ * The slowest properties solve three times per input ("deterministic": the input twice and once
+ * reordered, 100 inputs), 5 to 8 s on an idle machine. With this file in its own vitest process
+ * beside 32 busy-loop processes, the slowest took 29 to 42 s over four runs (41.8 s worst).
+ * 150 s keeps at least 3x headroom over that, and still stops a hung solve.
+ */
+const PROPERTY_TIMEOUT_MS = 150_000
+
+// The solver as shipped. Its properties run 100 inputs of up to 16 Yes players through HiGHS.
 solverContract('HiGHS', highsSolver, {
   shape: { maxYesPlayers: 16, maxDecoyGames: 4, maxMaybePlayers: 3 },
   numRuns: 100,
   compareWithOracle: true,
   expectFail: false,
-  timeoutMs: 60_000,
+  timeoutMs: PROPERTY_TIMEOUT_MS,
 })
 
 // The tie-break fixes several players per pass, so on small inputs one pass often covers everyone.
@@ -91,7 +101,7 @@ solverContract('HiGHS, two players per tie-break pass', createHighsSolver({ maxP
   numRuns: 50,
   compareWithOracle: true,
   expectFail: false,
-  timeoutMs: 60_000,
+  timeoutMs: PROPERTY_TIMEOUT_MS,
 })
 
 // Stage 2 as shipped, over HiGHS stage 1 plans, on inputs of up to 8 Maybes, and checked against the
@@ -100,7 +110,7 @@ stage2Contract('HiGHS', highsSolver, highsStage2Solver, {
   shape: { maxYesPlayers: 16, maxDecoyGames: 4, maxMaybePlayers: 8 },
   numRuns: 100,
   compareWithOracle: true,
-  timeoutMs: 60_000,
+  timeoutMs: PROPERTY_TIMEOUT_MS,
 })
 
 // The softened re-solve as shipped, on inputs the hard rules often have no plan for, and checked
@@ -109,7 +119,7 @@ softenedContract('HiGHS', highsSolver, highsStage2Solver, {
   shape: { maxYesPlayers: 12, maxGames: 5, maxMaybePlayers: 4 },
   numRuns: 100,
   compareWithOracle: true,
-  timeoutMs: 60_000,
+  timeoutMs: PROPERTY_TIMEOUT_MS,
 })
 
 // Capped at two players a pass, so the softened model's passes cross block boundaries too.
@@ -117,7 +127,7 @@ softenedContract('HiGHS, two players per tie-break pass', createHighsSolver({ ma
   shape: SOFTENED_ORACLE_SHAPE,
   numRuns: 50,
   compareWithOracle: true,
-  timeoutMs: 60_000,
+  timeoutMs: PROPERTY_TIMEOUT_MS,
 })
 
 // Capped at two Maybes a tie-break pass, so the passes cross block boundaries on small inputs.
@@ -125,5 +135,5 @@ stage2Contract('HiGHS, two Maybes per tie-break pass', highsSolver, createHighsS
   shape: STAGE2_ORACLE_SHAPE,
   numRuns: 50,
   compareWithOracle: true,
-  timeoutMs: 60_000,
+  timeoutMs: PROPERTY_TIMEOUT_MS,
 })

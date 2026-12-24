@@ -63,10 +63,9 @@ export function stage2Contract(
 
   describe(`${name}: stage 2 properties`, suite, () => {
     it('stage 1 plan and score are what stage 1 gives with the Maybes left out', async () => {
-      await property(async (input) => {
-        const result = await solveTwoStage(input, stage1, stage2)
+      await property(async (input, { plan }) => {
         const yesOnly = { ...input, players: input.players.filter((p) => p.attendance === 'yes') }
-        expectSameResult(result, await stage1.solve(yesOnly))
+        expectSameResult({ status: 'optimal', plan }, await stage1.solve(yesOnly))
       })
     })
 
