@@ -385,7 +385,10 @@ No charge for the binding appears in Cloudflare's Workers pricing, and a call to
 Worker request that is already counted. Its counts are approximate: kept per Cloudflare location and eventually consistent,
 and in practice loose. Measured against the deployed preview Worker from one IP (London): about 210
 writes sent one after another over roughly a minute were all let through, and of 400 sent 20 at a
-time, 8 were refused with 429. Locally, and in the tests, the count is exact. So the deployed limit
+time, 8 were refused with 429. Locally, and in the tests, the count is exact, in fixed windows aligned
+to the wall clock (each minute starts a new count), so a test that fills a limit runs its requests
+through `inOneLimitWindow` in `worker/src/testWorker.ts`, which waits for a fresh window when the
+current one is nearly over and fails if the burst still crossed a boundary. So the deployed limit
 stops a sustained flood from one IP or player, not a few hundred writes; it is a speed bump, and the
 other controls below carry the rest. A strict count would need a Durable Object per key, which adds
 requests and storage on another metered service. Only 10 and 60 second periods exist, so the limits bound bursts,

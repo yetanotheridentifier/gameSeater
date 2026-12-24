@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { unstable_readConfig } from 'wrangler'
-import { randomIp, startWorker, type TestWorker } from './testWorker.ts'
+import { inOneLimitWindow, LIMIT_TEST_TIMEOUT_MS, randomIp, startWorker, type TestWorker } from './testWorker.ts'
 
 describe('wrangler.jsonc', () => {
   it('sends the Worker logs nowhere: no Workers Logs, Logpush or Tail Workers in any environment', () => {
@@ -68,13 +68,16 @@ describe.each(environments)('worker ($label)', ({ env, allowed, refused }) => {
     expect(bindings.TURNSTILE_SECRET_KEY).toBeTruthy()
   })
 
-  it('refuses the 61st write a minute from one IP with 429, in this environment too', async () => {
+  it('refuses the 61st write a minute from one IP with 429, in this environment too', { timeout: LIMIT_TEST_TIMEOUT_MS }, async () => {
     const ip = randomIp()
-    const statuses: number[] = []
-    for (let i = 0; i < 61; i++) {
-      const response = await server.fetch('/players', { method: 'POST', headers: { 'CF-Connecting-IP': ip } })
-      statuses.push(response.status)
-    }
+    const statuses = await inOneLimitWindow(async () => {
+      const statuses: number[] = []
+      for (let i = 0; i < 61; i++) {
+        const response = await server.fetch('/players', { method: 'POST', headers: { 'CF-Connecting-IP': ip } })
+        statuses.push(response.status)
+      }
+      return statuses
+    })
     expect(statuses.slice(0, 60).every(status => status === 400)).toBe(true)
     expect(statuses[60]).toBe(429)
   })
