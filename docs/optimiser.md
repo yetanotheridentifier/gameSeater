@@ -90,6 +90,11 @@ which the maximum row implies but which tightens the relaxation; (3) Σ_{p ∈ T
 Σ_p x_pg ≥ min_g y_g and Σ_p x_pg ≤ max_g y_g; (5) d_g ≥ Σ_p x_pg − n_g y_g and d_g ≥ n_g y_g −
 Σ_p x_pg. For 30 players and 15 games that is 480 columns and 555 rows. HiGHS runs with no relative
 gap (`mip_rel_gap` 0), so the total it reports is the proven optimum, not one within 0.01% of it.
+Its presolve runs without the "parallel rows and columns" rule (`presolve_rule_off`, bit 13): with
+that rule, HiGHS has been seen to call a first solve optimal at a total 1 above a plan that meets
+every rule (a six-player regression test pins it). Of the presolve rules, turning off that one alone
+fixes it; presolve off altogether does too, but the 30-player benchmark's slowest stage 1 goes from
+about 0.3 s to 1.3 s, where without the one rule it takes about 0.45 s.
 The plan's score is then recomputed from the seating with `scoreSeating`, so it never carries the
 solver's floating-point noise.
 
@@ -111,8 +116,9 @@ exactly: 5 players a pass for 15 games, 6 passes at most for 30 players.
 A block already all at the earliest game needs no pass. Two HiGHS behaviours, each pinned by a
 regression test against the oracle, shape the passes:
 
-- The passes run with presolve off (the first solve keeps it): with presolve, HiGHS has been seen to
-  call a pass optimal at a worse objective than a feasible plan reaches. With presolve on, about one
+- The passes run with presolve off (the first solve keeps it, less the rule above): with presolve,
+  HiGHS has been seen to call a pass optimal at a worse objective than a feasible plan reaches. With
+  presolve on, about one
   generated input in 1,500 got a plan other than the oracle's.
 - Each pass starts from the previous plan (a HiGHS MIP start), which still meets every row. With
   presolve on, HiGHS has been seen to report the pass's better objective but hand back the start as
@@ -363,9 +369,9 @@ in a small range. 8 Maybes follow, each ranking 3 to 8 games; they are drawn aft
 the stage 1 input does not depend on them.
 
 Measured in Node 24 on a desktop (WSL2): the first solve, which loads and compiles the WebAssembly,
-about 0.6 s; each later stage 1 solve 100 to 400 ms, of which the first (optimal total) solve is 20 to
-210 ms and the tie-break passes the rest; each stage 2 solve 3 to 10 ms. On the phone it is not yet
-measured: the dev page (docs/operations.md) times the same solve in the browser.
+about 0.5 s; each later stage 1 solve (the optimal total solve and the tie-break passes) 90 to 460 ms;
+each stage 2 solve 6 to 13 ms. On the phone it is not yet measured: the dev page (docs/operations.md)
+times the same solve in the browser.
 
 ## Known limits
 
