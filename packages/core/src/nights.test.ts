@@ -14,6 +14,9 @@ import {
   startsAtSchema,
   timeZoneSchema,
   updateNightBodySchema,
+  zonedInputs,
+  zonedStart,
+  zoneNote,
 } from './nights.ts'
 
 const NIGHT_ID = '3f2a91c4-5b6d-4e7f-8a9b-0c1d2e3f4a5b'
@@ -183,6 +186,101 @@ describe('timeZoneSchema', () => {
   })
 })
 
+describe('timeZoneSchema against the zones this runtime knows', () => {
+  it.each([['Mars/Olympus_Mons'], ['Europe/Atlantis'], ['Nowhere']])('refuses %s, which is shaped like a zone but is not one', zone => {
+    expect(timeZoneSchema.safeParse(zone).success).toBe(false)
+  })
+})
+
+describe('zonedStart: a date and time on a clock in a zone, as UTC', () => {
+  it.each([
+    ['Lisbon in winter is UTC', '2027-01-07', '19:00', 'Europe/Lisbon', '2027-01-07T19:00:00.000Z'],
+    ['Lisbon in summer is an hour ahead of UTC', '2027-07-08', '19:00', 'Europe/Lisbon', '2027-07-08T18:00:00.000Z'],
+    ['New York in winter', '2027-01-07', '19:00', 'America/New_York', '2027-01-08T00:00:00.000Z'],
+    ['Tokyo, which has no summer time', '2027-07-08', '19:00', 'Asia/Tokyo', '2027-07-08T10:00:00.000Z'],
+    ['a half-hour zone', '2027-01-07', '19:00', 'Asia/Kolkata', '2027-01-07T13:30:00.000Z'],
+    ['London on the day the clocks go forward, before the change', '2027-03-28', '00:30', 'Europe/London', '2027-03-28T00:30:00.000Z'],
+    ['London on the day the clocks go forward, after the change', '2027-03-28', '03:00', 'Europe/London', '2027-03-28T02:00:00.000Z'],
+    ['London on the day the clocks go back, after the change', '2027-10-31', '03:00', 'Europe/London', '2027-10-31T03:00:00.000Z'],
+    ['New York on the day the clocks go forward, after the change', '2027-03-14', '12:00', 'America/New_York', '2027-03-14T16:00:00.000Z'],
+    ['New York on the day the clocks go back, after the change', '2027-11-07', '12:00', 'America/New_York', '2027-11-07T17:00:00.000Z'],
+  ])('%s', (_case, date, time, zone, utc) => {
+    expect(zonedStart(date, time, zone)).toBe(utc)
+  })
+
+  describe('a time that does not exist because the clocks go forward', () => {
+    it('moves on by the length of the gap, as a phone does: London 01:30 becomes 02:30 summer time', () => {
+      expect(zonedStart('2027-03-28', '01:30', 'Europe/London')).toBe('2027-03-28T01:30:00.000Z')
+      expect(nightTime('2027-03-28T01:30:00.000Z', 'Europe/London')).toMatchObject({ time: '02:30' })
+    })
+
+    it('moves on in New York too: 02:30 becomes 03:30 summer time', () => {
+      expect(zonedStart('2027-03-14', '02:30', 'America/New_York')).toBe('2027-03-14T07:30:00.000Z')
+      expect(nightTime('2027-03-14T07:30:00.000Z', 'America/New_York')).toMatchObject({ time: '03:30' })
+    })
+  })
+
+  describe('a time that happens twice because the clocks go back', () => {
+    it('takes the first: London 01:30 is 01:30 summer time', () => {
+      expect(zonedStart('2027-10-31', '01:30', 'Europe/London')).toBe('2027-10-31T00:30:00.000Z')
+    })
+
+    it('takes the first in New York too: 01:30 is 01:30 summer time', () => {
+      expect(zonedStart('2027-11-07', '01:30', 'America/New_York')).toBe('2027-11-07T05:30:00.000Z')
+    })
+  })
+
+  it('is null for an unknown zone or a date or time that is not one', () => {
+    expect(zonedStart('2027-01-07', '19:00', 'Mars/Olympus_Mons')).toBeNull()
+    expect(zonedStart('', '19:00', 'Europe/London')).toBeNull()
+    expect(zonedStart('2027-01-07', '', 'Europe/London')).toBeNull()
+    expect(zonedStart('2027-02-30', '19:00', 'Europe/London')).toBeNull()
+    expect(zonedStart('2027-01-07', '25:00', 'Europe/London')).toBeNull()
+  })
+
+  it('reads back as the same date and time on that clock, for every quarter hour of a year in four zones', () => {
+    const zones = ['Europe/London', 'America/New_York', 'Australia/Lord_Howe', 'Pacific/Apia']
+    for (const zone of zones) {
+      for (let day = 0; day < 366; day += 1) {
+        const date = new Date(Date.UTC(2027, 0, 1 + day)).toISOString().slice(0, 10)
+        for (const time of ['00:00', '03:15', '12:45', '19:00', '23:45']) {
+          const utc = zonedStart(date, time, zone)!
+          const back = zonedInputs(utc, zone)
+          // Only a time that does not exist on its day (the gap) reads back as another.
+          if (back.date !== date || back.time !== time) {
+            expect(zonedStart(back.date, back.time, zone)).toBe(utc)
+          }
+        }
+      }
+    }
+  })
+})
+
+describe('zonedInputs: a start as the date and time on a clock in a zone', () => {
+  it('writes them the way the date and time inputs hold them', () => {
+    expect(zonedInputs('2027-07-08T18:00:00.000Z', 'Europe/Lisbon')).toEqual({ date: '2027-07-08', time: '19:00' })
+    expect(zonedInputs('2027-01-07T19:00:00.000Z', 'Asia/Tokyo')).toEqual({ date: '2027-01-08', time: '04:00' })
+    expect(zonedInputs('2027-01-08T00:00:00.000Z', 'Europe/London')).toEqual({ date: '2027-01-08', time: '00:00' })
+  })
+})
+
+describe('zoneNote', () => {
+  it('names the zone by its city, as "Lisbon time"', () => {
+    expect(zoneNote('Europe/Lisbon', 'America/New_York')).toBe('Lisbon time')
+    expect(zoneNote('America/Argentina/Buenos_Aires', 'Europe/London')).toBe('Buenos Aires time')
+    expect(zoneNote('UTC', 'Europe/London')).toBe('UTC')
+  })
+
+  it('is empty when the viewer is in the zone, or the night has none', () => {
+    expect(zoneNote('Europe/London', 'Europe/London')).toBe('')
+    expect(zoneNote(undefined, 'Europe/London')).toBe('')
+  })
+
+  it('counts another name for the same zone as the same zone', () => {
+    expect(zoneNote('Asia/Kolkata', 'Asia/Calcutta')).toBe('')
+  })
+})
+
 describe('request bodies', () => {
   const body = { id: NIGHT_ID, startsAt: '2027-01-07T19:00:00.000Z', timeZone: 'Europe/London', location: 'The Dice Box' }
 
@@ -195,6 +293,11 @@ describe('request bodies', () => {
   it('updating is an edit or a cancellation, never both', () => {
     const edit = { startsAt: body.startsAt, location: body.location }
     expect(updateNightBodySchema.parse(edit)).toEqual(edit)
+    // An edit may move the night to another zone, which must be a real one.
+    const moved = { ...edit, timeZone: 'Europe/Lisbon' }
+    expect(updateNightBodySchema.parse(moved)).toEqual(moved)
+    expect(updateNightBodySchema.safeParse({ ...edit, timeZone: 'Mars/Olympus_Mons' }).success).toBe(false)
+    expect(updateNightBodySchema.safeParse({ location: 'Here', timeZone: 'Europe/Lisbon' }).success).toBe(false)
     expect(updateNightBodySchema.parse({ cancel: true })).toEqual({ cancel: true })
     for (const locked of [true, false]) expect(updateNightBodySchema.parse({ locked })).toEqual({ locked })
     for (const bad of [{ ...edit, locked: true }, { locked: 'yes' }, { ...edit, cancel: true }, { cancel: false }, { location: 'Here', cancel: true }, { status: 'open' }, {}]) {

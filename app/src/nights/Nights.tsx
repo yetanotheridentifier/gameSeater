@@ -8,7 +8,7 @@ import { ReplyChip } from './Attendance.tsx'
 import NightDetail from './NightDetail.tsx'
 import NightForm from './NightForm.tsx'
 import { plural } from '../tables/planText.ts'
-import { nightWhen } from './nightText.ts'
+import { nightWhen, timeIn } from './nightText.ts'
 
 export type NightsApi = Pick<
   Api,
@@ -162,7 +162,8 @@ function Segment({ label, selected, onSelect }: { label: string; selected: boole
  * no day to show, so its number of dates stands in for it, and it reads "No date picked" once it is past.
  */
 function NightRow({ night, upcoming, onOpen }: { night: NightSummary; upcoming: boolean; onOpen: () => void }) {
-  const { weekday, day, month, time } = nightWhen(night)
+  const { weekday, day, month, ...when } = nightWhen(night)
+  const time = timeIn(when)
   const finding = night.startsAt === null
   return (
     <button

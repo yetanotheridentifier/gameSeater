@@ -41,7 +41,7 @@ Both groups share one app, but every night belongs to a group, and only members 
 
 | ID | Requirement | MVP |
 | --- | --- | --- |
-| FR-GN-1 | Any group member can create a night for that group, with date, start time and location. | Yes |
+| FR-GN-1 | Any group member can create a night for that group, with date, start time, time zone and location. The time zone starts as the phone’s and the organiser can change it, for example when away from home (NFR-12). | Yes |
 | FR-GN-2 | Location is free text with type-ahead suggestions from locations used on the group’s previous nights. A hint advises a venue name or “Jim’s” rather than a full home address. | Yes |
 | FR-GN-3 | On save, the night is published to all members of its group; no notifications are sent. Its UUID is never shown in the UI. | Yes |
 | FR-GN-4 | Only the organiser (the creating player) or a group admin can edit or cancel the night. Cancelled nights show as cancelled, not deleted. | Yes |
@@ -55,7 +55,7 @@ A night can be created before anyone knows when it is. The group answers a short
 
 | ID | Requirement | MVP |
 | --- | --- | --- |
-| FR-DP-1 | Creating a night offers “Set a date” (FR-GN-1) or “Find a date”. Find a date takes 2 to 8 options, each a date and start time in 24-hour local time (NFR-12), stored in UTC with the creator’s time zone (NFR-8); no two options of a night share a start time, and each is in the future when added. Location is optional until the date is picked. | No |
+| FR-DP-1 | Creating a night offers “Set a date” (FR-GN-1) or “Find a date”. Find a date takes 2 to 8 options, each a date and start time in 24-hour time in the night’s time zone, chosen as in FR-GN-1 (NFR-12), stored in UTC with that time zone (NFR-8); no two options of a night share a start time, and each is in the future when added. Location is optional until the date is picked. | No |
 | FR-DP-2 | Each member answers each option Yes, Maybe or No, with the same controls and visuals as attendance (FR-RP-1), and may mark one option “Best for me”, which needs a Yes or Maybe on that option. Dates are not ranked. An option a member has not answered counts as unanswered. Answers can change until the date is picked. | No |
 | FR-DP-3 | While the date is open, a member suggests games (FR-GS-1 to 3) only once they have said Yes to at least one option, and ranks games and says what they can teach (FR-RP-2 to 4) only once they have said Yes or Maybe to at least one; a member whose answers are all No, or who has not answered, can do neither. A suggester edits and withdraws their own games as on a normal night (FR-GS-4), and a game stays if its suggester later changes away from Yes. A ranking kept by a member who changes to No everywhere counts for nothing until they change back. Attendance (FR-RP-1) waits for the date. | No |
 | FR-DP-4 | Every member sees, per option, how many answered Yes and Maybe and how many marked it Best for me, as counts without names. An option is marked “Enough” when its Yes count is at least the smallest min players among the games suggested by the members who said Yes to that option; when none of them has suggested a game, the option is not marked. | No |
@@ -136,7 +136,7 @@ Full plan: https://gameseater.pages.dev/n/00000000-0000-4000-8000-000000000201
 | NFR-9 | Accessibility | WCAG 2.1 AA; drag-to-rank has a keyboard and button alternative (move up / move down). |
 | NFR-10 | Maintainability | TDD throughout; one repo; CI runs all tests on every PR and blocks merge on failure. |
 | NFR-11 | Portability | Business logic (validation, optimiser, export) is pure TypeScript shared by client and Worker, with no Cloudflare-specific code. |
-| NFR-12 | Times | Times show in 24-hour format (19:00) in the viewer’s local time zone, in the app and in exported text. Nights are stored in UTC. |
+| NFR-12 | Times | Times show in 24-hour format (19:00) in the night’s time zone, whoever is looking, in the app and in exported text; where the viewer is in another zone, the zone is named beside the time. Nights are stored in UTC. |
 
 ## Architecture
 

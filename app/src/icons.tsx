@@ -51,6 +51,15 @@ export const Clock = ({ size }: { size: number }) => (
   </Icon>
 )
 
+/** The Lucide globe: a time zone. */
+export const Globe = ({ size }: { size: number }) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18" />
+    <path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18" />
+  </Icon>
+)
+
 /** A circle with a bar: cancelled. */
 export const Ban = ({ size = 20 }: { size?: number }) => (
   <Icon size={size}>

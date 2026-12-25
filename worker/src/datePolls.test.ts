@@ -697,7 +697,7 @@ describe('I can host (FR-DP-10)', () => {
 })
 
 describe("the night's time zone on a night finding a date", () => {
-  it('is sent in the list and on the night, and not for a dated night', async () => {
+  it('is sent in the list and on the night, for a night with a date too', async () => {
     const poll = await createPoll()
     expect((await list(ann)).find(night => night.id === poll.nightId)).toMatchObject({ timeZone: 'Europe/London' })
     expect(await read(ann, poll.nightId)).toMatchObject({ timeZone: 'Europe/London' })
@@ -709,7 +709,7 @@ describe("the night's time zone on a night finding a date", () => {
       timeZone: 'Europe/London',
       location: 'Home',
     })
-    expect((await list(ann)).find(night => night.id === dated)!.timeZone).toBeUndefined()
-    expect((await read(ann, dated)).timeZone).toBeUndefined()
+    expect((await list(ann)).find(night => night.id === dated)!.timeZone).toBe('Europe/London')
+    expect((await read(ann, dated)).timeZone).toBe('Europe/London')
   })
 })

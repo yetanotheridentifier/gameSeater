@@ -13,6 +13,15 @@ const open = (getPlan: NightsApi['getPlan'], onBack = vi.fn()) => {
   return onBack
 }
 
+describe('Tables in the night’s time zone', () => {
+  it('names the day in the night’s zone', async () => {
+    // 19:00 UTC is 04:00 the next day in Tokyo.
+    const tokyo = locked({ tablesPublished: true, startsAt: '2099-01-08T19:00:00.000Z', timeZone: 'Asia/Tokyo' })
+    render(<Tables player={me} night={tokyo} api={{ getPlan: async () => published }} onBack={vi.fn()} />)
+    expect(await screen.findByText('Thursday Games · Fri 9 Jan · The Dice Box')).toBeTruthy()
+  })
+})
+
 describe('Tables', () => {
   it('shows every table, the member’s own first and highlighted, with who teaches and who may come', async () => {
     const getPlan = vi.fn<NightsApi['getPlan']>(async () => published)

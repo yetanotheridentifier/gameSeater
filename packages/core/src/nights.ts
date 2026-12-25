@@ -32,15 +32,15 @@ export const nightIdSchema = playerIdSchema
 export const startsAtSchema = z.iso.datetime({ precision: 3 })
 
 /**
- * The shape of an IANA time zone name. Not checked against a list, since the phone's list can be
- * newer than the server's. It is the zone the night was made in, whose midnight ends its day
- * (`nightIsPast`); times are shown in the viewer's zone, except the dates of a poll, which are shown in
- * this one.
+ * An IANA time zone name this runtime knows (`Intl.DateTimeFormat` throws for any other). It is the
+ * night's zone: the organiser's by default, or the one they chose, in which every time of the night is
+ * read and shown (NFR-12) and whose midnight ends its day (`nightIsPast`).
  */
 export const timeZoneSchema = z
   .string()
   .max(NIGHT_LIMITS.timeZoneMax)
   .regex(/^[A-Za-z][A-Za-z0-9_+/-]*$/, 'must be an IANA time zone name')
+  .refine(zone => zoneFormatter(zone) !== null, 'must be an IANA time zone name')
 
 /** Letters and digits of any script with their accents, punctuation, `+` and spaces: no markup, control or emoji. */
 const LOCATION_CHARACTERS = /^[\p{L}\p{M}\p{N}\p{P}+ ]+$/u
@@ -82,7 +82,7 @@ export const createNightBodySchema = z.union([
   z.strictObject({
     id: nightIdSchema,
     startsAt: startsAtSchema,
-    /** The creator's IANA time zone (NFR-8). */
+    /** The night's IANA time zone: the creator's, unless they chose another (NFR-8, NFR-12). */
     timeZone: timeZoneSchema,
     location: locationSchema,
   }),
@@ -99,11 +99,11 @@ export type CreateNightBody = z.infer<typeof createNightBodySchema>
 
 /**
  * `PATCH /nights/:nightId`, for the organiser and group admins: edit, cancel (FR-GN-4), lock or unlock
- * (FR-TP-1). A night still finding a date has no start to edit, only its location, and whether it takes
- * I can host (FR-DP-10).
+ * (FR-TP-1). An edit may move the night to another time zone, with the start it means there. A night
+ * still finding a date has no start to edit, only its location, and whether it takes I can host (FR-DP-10).
  */
 export const updateNightBodySchema = z.union([
-  z.strictObject({ startsAt: startsAtSchema, location: locationSchema }),
+  z.strictObject({ startsAt: startsAtSchema, timeZone: timeZoneSchema.optional(), location: locationSchema }),
   z.strictObject({ location: locationSchema }),
   z.strictObject({ hosting: z.boolean() }),
   z.strictObject({ cancel: z.literal(true) }),
@@ -140,8 +140,8 @@ export const nightSummarySchema = z.object({
   /** Only in the list, for a night finding a date: whether the caller has answered any of its options. */
   answeredAnyDate: z.boolean().optional(),
   /**
-   * Only for a night finding a date: the zone it was made in, which writes every date of its poll
-   * (`nightTime`). Optional so a night from before it was sent still reads, in the viewer's zone.
+   * The night's zone, which writes every time of it (`nightTime`). Optional so a night from before it was
+   * sent still reads, in the viewer's zone.
    */
   timeZone: timeZoneSchema.optional(),
 })
@@ -250,6 +250,97 @@ function calendarDay(timeZone: string): Intl.DateTimeFormat {
   } catch {
     return new Intl.DateTimeFormat('en-US', { ...date, timeZone: 'UTC' })
   }
+}
+
+const clocks = new Map<string, Intl.DateTimeFormat | null>()
+
+/** Writes the date and time on the clock of a zone as numbers; null for a zone this runtime does not know. */
+function zoneFormatter(timeZone: string): Intl.DateTimeFormat | null {
+  let clock = clocks.get(timeZone)
+  if (clock === undefined) {
+    try {
+      clock = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: 'numeric',
+        hourCycle: 'h23',
+      })
+    } catch {
+      clock = null
+    }
+    clocks.set(timeZone, clock)
+  }
+  return clock
+}
+
+/** The clock of a zone at a moment, as the UTC time that reads the same: its difference from the moment is the zone's offset. */
+function clockReading(clock: Intl.DateTimeFormat, moment: number): number {
+  const parts = clock.formatToParts(new Date(moment))
+  const part = (type: string) => Number(parts.find(candidate => candidate.type === type)?.value)
+  return Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'))
+}
+
+const DAY = 86_400_000
+
+/**
+ * A date (`2027-03-28`) and a time (`19:00`) on the clock of a zone, as the UTC start `startsAtSchema`
+ * takes; null for a zone this runtime does not know, or a date or time that is not one. Without a library,
+ * it tries the offsets the zone has a day either side and keeps those that read back as the same clock.
+ *
+ * - **A time the clocks skip** (the hour that goes missing when they go forward): none read back, so it
+ *   moves on by the length of the gap, as a phone's own clock does. 01:30 in London on 28 March 2027 is
+ *   02:30 summer time.
+ * - **A time the clocks repeat** (when they go back): two read back, and the first is taken. 01:30 in
+ *   London on 31 October 2027 is 01:30 summer time, not 01:30 winter time.
+ */
+export function zonedStart(date: string, time: string, timeZone: string): string | null {
+  const clock = zoneFormatter(timeZone)
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  const at = /^(\d{2}):(\d{2})$/.exec(time)
+  if (!clock || !match || !at) return null
+  const [year, month, day, hour, minute] = [match[1], match[2], match[3], at[1], at[2]].map(Number) as [
+    number, number, number, number, number,
+  ]
+  const wall = Date.UTC(year, month - 1, day, hour, minute)
+  // Dates such as 30 February roll over into March, and an hour of 25 into the next day: not what was typed.
+  const typed = new Date(wall)
+  if (typed.getUTCMonth() !== month - 1 || typed.getUTCDate() !== day || hour > 23 || minute > 59) return null
+  const before = wall - clockReading(clock, wall - DAY) + (wall - DAY)
+  const after = wall - clockReading(clock, wall + DAY) + (wall + DAY)
+  const candidates = [before, after].filter(moment => clockReading(clock, moment) === wall)
+  // Both offsets read back when the clocks repeat the time; neither when they skip it.
+  const moment = candidates.length > 0 ? Math.min(...candidates) : before
+  return new Date(moment).toISOString()
+}
+
+/** A start as the date and time inputs hold it, read on the clock of a zone: `{ date: '2027-03-28', time: '19:00' }`. */
+export function zonedInputs(startsAt: string, timeZone: string): { date: string; time: string } {
+  const clock = zoneFormatter(timeZone) ?? zoneFormatter('UTC')!
+  const reading = new Date(clockReading(clock, Date.parse(startsAt))).toISOString()
+  return { date: reading.slice(0, 10), time: reading.slice(11, 16) }
+}
+
+/**
+ * Where a night is, to put beside its times when the viewer is somewhere else: "Lisbon time", from the
+ * city in its zone name. Empty when the viewer is in that zone (another name for it counts), or the night
+ * has none. `viewerZone` is this device's zone, left out to use it.
+ */
+export function zoneNote(timeZone: string | undefined, viewerZone?: string): string {
+  if (timeZone === undefined) return ''
+  const canonical = (zone?: string) => {
+    try {
+      return new Intl.DateTimeFormat('en-US', { timeZone: zone }).resolvedOptions().timeZone
+    } catch {
+      return undefined
+    }
+  }
+  const night = canonical(timeZone)
+  if (night === undefined || night === canonical(viewerZone)) return ''
+  const city = (night.split('/').pop() ?? night).replaceAll('_', ' ')
+  return /^[A-Z]{2,}$/.test(city) ? city : `${city} time`
 }
 
 /**

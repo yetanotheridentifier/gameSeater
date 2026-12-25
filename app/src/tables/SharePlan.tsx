@@ -83,6 +83,7 @@ export default function SharePlan({ player, night, api, onBack }: Props) {
       loaded.tables,
       loaded.notSeated,
       loaded.updated,
+      night.timeZone,
     )
 
   const tell = (copied: boolean, refused = false) => setSaid(copied ? 'copied' : refused ? 'refused' : null)

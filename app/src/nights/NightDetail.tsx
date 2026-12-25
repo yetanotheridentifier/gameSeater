@@ -6,6 +6,7 @@ import {
   type NightDetail as Night,
   type PublishedTable,
   type Reply,
+  zoneNote,
 } from '@gameseater/core'
 import { useEffect, useState } from 'react'
 import { ApiError } from '../api.ts'
@@ -26,7 +27,7 @@ import Games from './Games.tsx'
 import MyResponse from './MyResponse.tsx'
 import NightForm from './NightForm.tsx'
 import { DateOptionList, PickDate, YourDates } from './DatePoll.tsx'
-import { comingCounts, findingDate, mayRank, nightWhen } from './nightText.ts'
+import { comingCounts, findingDate, mayRank, nightWhen, timeIn } from './nightText.ts'
 import type { NightsApi } from './Nights.tsx'
 
 type Props = {
@@ -81,7 +82,9 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
     )
   }
 
-  const { date, time } = nightWhen(night)
+  const when = nightWhen(night)
+  const { date } = when
+  const time = timeIn(when)
   const deleteNight = async () => {
     await api.deleteNight({ id, secret }, night.id)
     onBack()
@@ -142,7 +145,13 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
   async function saveEdit(edit: CreateNightBody): Promise<Night> {
     const credentials = { id, secret }
     if (!('dateOptions' in edit)) {
-      return api.editNight(credentials, night!.id, { startsAt: edit.startsAt, location: edit.location })
+      // The zone is sent only when it changed, so an edit of anything else reads as it always did.
+      const moved = night!.timeZone !== undefined && edit.timeZone !== night!.timeZone
+      return api.editNight(credentials, night!.id, {
+        startsAt: edit.startsAt,
+        ...(moved ? { timeZone: edit.timeZone } : {}),
+        location: edit.location,
+      })
     }
     let now = night!
     const ids = edit.dateOptions.map(option => option.id).join()
@@ -248,6 +257,9 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
           <div role="status" className={toast}>
             Copied. Paste it into your group chat.
           </div>
+        )}
+        {finding && zoneNote(night.timeZone) && (
+          <p className="text-footnote text-ink-muted">{`Times are in ${zoneNote(night.timeZone)}.`}</p>
         )}
         {finding && (
           <DateOptionList night={night} {...(night.canEdit ? { onPick: setPicking } : {})} />

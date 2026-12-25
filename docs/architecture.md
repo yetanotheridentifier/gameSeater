@@ -154,9 +154,19 @@ this date (`PickDate`). The night list shows the number of options in place of a
 list also sends `earliestOptionAt` (the earliest option still to come, or `null`) and `answeredAnyDate`
 (whether the caller has answered any option), both optional in the schema; the row reads "Find a date · from
 Sun 11 Jan", and shows Reply until the caller has answered a date. A poll's night (list and detail) also sends
-`timeZone`, the zone it was made in, again optional; every date a poll shows (the list row, the options, Your
-dates, Pick this date) is written in that zone whoever reads it, and in the viewer's zone only when a Worker
-sends none. A night with a date still shows its time in the viewer's zone (NFR-12).
+`timeZone`, the night's zone, again optional in the schema so an older Worker's answer still reads. Every time of
+every night (the list row, the night, its options, Your dates, Pick this date, Your table, the published plan
+and the shared text) is written in that zone whoever reads it, and in the viewer's zone only when a Worker
+sends none (NFR-12). Where the viewer is in another zone, the zone is named once beside the time ("19:00
+Lisbon time", `zoneNote`).
+
+The organiser chooses the zone on New night, from the zones the browser lists
+(`Intl.supportedValuesOf('timeZone')`), starting at the phone's. The date and time they enter are read in that
+zone (`zonedStart`): a time the clocks skip moves on by the gap (01:30 London on 28 March 2027 is 02:30 summer
+time), and one they repeat takes its first occurrence. Edit night shows the date and time as they are in the
+night's zone, and changing the zone keeps the entered date and time, which then mean the new zone. A night
+finding a date keeps its zone once made, since its dates are fixed moments. The Worker accepts only a zone the
+runtime knows (`timeZoneSchema`).
 
 ## Game suggestions
 
@@ -356,7 +366,7 @@ An index on `memberships (player_id)` for current members serves the "my groups"
 | `id TEXT PRIMARY KEY` | The client's UUIDv4 |
 | `group_id`, `organiser_id` | The group, and the player who made the night |
 | `starts_at_utc` | A `CHECK` holds it to the millisecond UTC form, because the lists and the purge compare it as text. `NULL` while finding a date, and after a cancel before a pick |
-| `tz` | The IANA zone of the organiser's device when the night was made; its midnight ends the night's day |
+| `tz` | The night's IANA zone: the organiser's device's, unless they chose another; every time of the night is written in it and its midnight ends the night's day |
 | `location` | 1 to 200 characters; may be `NULL` only while there is no start |
 | `status` | `finding_date`, `open`, `locked` or `cancelled` |
 | `hosting` | 0 or 1, default 0: the poll takes I can host. Added by `0009_i_can_host.sql` |
@@ -475,7 +485,7 @@ keeps working with a newer Worker that has added a field.
 | `GET /groups/:groupId/locations?q=` | Members | | 200 with up to 10 locations as strings; 400 `invalid-query` |
 | `GET /groups/:groupId/games?q=` | Members | | 200 with up to 10 game names as strings; 400 `invalid-query` |
 | `GET /nights/:nightId` | Members of its group | | 200 with the night |
-| `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }`, `{ "location" }`, `{ "cancel": true }`, `{ "locked" }` (`true` or `false`), or `{ "hosting" }` (`true` or `false`; `false` clears every host tick) | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night, `finding-date` when giving a start to a night finding a date, `night-closed` when locking or unlocking a night finding a date, cancelled or past, `not-finding-date` for `hosting` on a night with a date or cancelled |
+| `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }` (with an optional `"timeZone"`, to move the night to that zone), `{ "location" }`, `{ "cancel": true }`, `{ "locked" }` (`true` or `false`), or `{ "hosting" }` (`true` or `false`; `false` clears every host tick) | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night, `finding-date` when giving a start to a night finding a date, `night-closed` when locking or unlocking a night finding a date, cancelled or past, `not-finding-date` for `hosting` on a night with a date or cancelled |
 | `PUT /nights/:nightId/date-options` | The organiser and group admins | `{ "options": [{ "id", "startsAt" }] }`, 2 to 8 | 200 with the night; 400 `option-changed` (a kept option with another start) or `starts-in-past` (a new one); 403 for another member; 409 `not-finding-date` or `id-taken` |
 | `PUT /nights/:nightId/my-date-answers` | Members of its group | `{ "answers": [{ "optionId", "answer", "canHost" }], "best" }` (`best` an option answered Yes or Maybe, or `null`; `canHost` optional, and refused beside a No) | 200 with the night; 409 `not-finding-date`, `option-gone`, `night-changed`, `hosting-off` (a `canHost` while the poll has I can host off) or `night-closed` (every option has started); nothing is saved on any refusal |
 | `POST /nights/:nightId/pick-date` | The organiser and group admins | `{ "optionId" }`, and `"location"` when the night has none | 200 with the night, now open; 400 `starts-in-past` or `location-needed`; 403 for another member; 409 `not-finding-date`, `option-gone` or `night-changed` |

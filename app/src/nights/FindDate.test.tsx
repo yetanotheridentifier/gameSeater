@@ -723,6 +723,22 @@ describe("Poll dates use the night's time zone (viewed from another zone)", () =
     expect(within(sheet).getByText('00:30')).toBeTruthy()
   })
 
+  it('says once which zone the times are in when the viewer is elsewhere, and not when they are there', async () => {
+    await openNight(fakeApi(londonPoll()), 2)
+    expect(screen.getByText('Times are in London time.')).toBeTruthy()
+    cleanup()
+    vi.stubEnv('TZ', 'Europe/London')
+    await openNight(fakeApi(londonPoll()), 2)
+    expect(screen.queryByText(/^Times are in/)).toBeNull()
+  })
+
+  it('shows the zone of a poll that is made already, without a way to change it', async () => {
+    await openNight(fakeApi(londonPoll()), 2)
+    press('Edit night')
+    expect(screen.getByText('Europe/London')).toBeTruthy()
+    expect(screen.queryByLabelText('Time zone')).toBeNull()
+  })
+
   it('shows Your dates in the night\'s zone', async () => {
     await openNight(fakeApi(londonPoll()), 2)
     press('Your dates')
