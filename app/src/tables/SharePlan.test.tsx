@@ -56,6 +56,21 @@ const shownText = () => screen.getByTestId('plan-text').textContent
 
 beforeEach(() => phone())
 
+describe('SharePlan in the night’s time zone', () => {
+  it('writes the time in the night’s zone, whatever the sharer’s', async () => {
+    const api = {
+      getPlan: vi.fn<NightsApi['getPlan']>(async () => published),
+      getPlanning: vi.fn<NightsApi['getPlanning']>(async () => ({ ...live, updatedPlan: false })),
+      getResponses: vi.fn<NightsApi['getResponses']>(async () => current),
+    }
+    // 19:00 UTC is 04:00 the next day in Tokyo.
+    const tokyo = locked({ tablesPublished: true, startsAt: '2099-01-08T19:00:00.000Z', timeZone: 'Asia/Tokyo' })
+    render(<SharePlan player={me} night={tokyo} api={api} onBack={vi.fn()} />)
+    await screen.findByTestId('plan-text')
+    expect(shownText()!.split('\n')[0]).toBe('Thursday Games · Fri 9 Jan, 04:00')
+  })
+})
+
 describe('SharePlan', () => {
   it('shows the text members’ tables make, with who has gone, who may not come and who teaches', async () => {
     const { api } = open()

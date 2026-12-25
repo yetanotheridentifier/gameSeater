@@ -1,7 +1,8 @@
 import type { NightDetail, NightSummary } from '@gameseater/core'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api.ts'
+import { nightWhen } from './nightText.ts'
 import Nights, { type NightsApi } from './Nights.tsx'
 import { dateCalls, planCalls } from '../tables/fixtures.ts'
 
@@ -451,5 +452,191 @@ describe('Night (S6)', () => {
     render(<Nights player={me} api={api} openNightId={NIGHT} />)
     expect((await screen.findByRole('status')).textContent).toBe("Couldn't load this night. Check your connection.")
     expect(screen.queryByText("This link doesn't work")).toBeNull()
+  })
+})
+
+describe("Every time uses the night's time zone (NFR-12)", () => {
+  // 00:30 on Thu 8 Jan in London is 19:30 on Wed 7 Jan in New York.
+  const LONDON = { startsAt: '2099-01-08T00:30:00.000Z', timeZone: 'Europe/London' }
+  beforeEach(() => {
+    vi.stubEnv('TZ', 'America/New_York')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('writes the night in the list at its own time, and names the zone when the viewer is elsewhere', async () => {
+    const api = fakeApi()
+    api.listNights.mockImplementation(async () => [{ ...thursday, ...LONDON }])
+    render(<Nights player={me} api={api} />)
+    const row = (await screen.findAllByRole('button', { name: /Thursday Games/ }))[0]!
+    expect(row.textContent).toBe('Thu8JanThursday Games00:30 London time · The Dice BoxReply')
+  })
+
+  it('leaves the zone out when the viewer is in it', async () => {
+    vi.stubEnv('TZ', 'Europe/London')
+    const api = fakeApi()
+    api.listNights.mockImplementation(async () => [{ ...thursday, ...LONDON }])
+    render(<Nights player={me} api={api} />)
+    const row = (await screen.findAllByRole('button', { name: /Thursday Games/ }))[0]!
+    expect(row.textContent).toBe('Thu8JanThursday Games00:30 · The Dice BoxReply')
+  })
+
+  it('writes the night itself at its own time, with the zone beside it', async () => {
+    const api = fakeApi()
+    api.getNight.mockResolvedValue(seen(LONDON))
+    render(<Nights player={me} api={api} openNightId={NIGHT} />)
+    expect(await screen.findByText('Thu 8 Jan · 00:30 London time')).toBeTruthy()
+  })
+
+  it('writes a cancelled night at its own time too', async () => {
+    const api = fakeApi()
+    api.getNight.mockResolvedValue(seen({ ...LONDON, status: 'cancelled' }))
+    render(<Nights player={me} api={api} openNightId={NIGHT} />)
+    expect((await screen.findByText(/Thu 8 Jan · 00:30/)).textContent).toContain('London time')
+  })
+
+  it('names the day of a night in its own zone for every screen that shows one, and in the viewer’s when it has none', () => {
+    expect(nightWhen({ startsAt: LONDON.startsAt, timeZone: LONDON.timeZone })).toMatchObject({
+      date: 'Thu 8 Jan',
+      time: '00:30',
+    })
+    expect(nightWhen({ startsAt: LONDON.startsAt })).toMatchObject({ date: 'Wed 7 Jan', time: '19:30' })
+  })
+
+  describe('New night', () => {
+    async function openForm(api: FakeApi) {
+      render(<Nights player={me} api={api} />)
+      await screen.findByRole('list')
+      fireEvent.click(button('New night'))
+    }
+
+    it("offers the phone's zone, among the zones the browser lists", async () => {
+      await openForm(fakeApi())
+      expect(select('Time zone').value).toBe('America/New_York')
+      expect(optionValues('Time zone')).toContain('Europe/Lisbon')
+    })
+
+    it('still offers the phone’s zone when the browser does not list it', async () => {
+      vi.stubEnv('TZ', 'Asia/Calcutta')
+      await openForm(fakeApi())
+      expect(optionValues('Time zone')).toContain(select('Time zone').value)
+    })
+
+    it('reads the start in the zone chosen, whatever the phone’s: 19:00 in Lisbon is stored as 19:00 Lisbon', async () => {
+      const api = fakeApi()
+      await openForm(api)
+      type('Group', THURSDAY)
+      type('Time zone', 'Europe/Lisbon')
+      type('Date', '2099-07-08')
+      typeStart('19:00')
+      type('Location', 'The Dice Box')
+      fireEvent.click(button('Create'))
+      await waitFor(() => expect(api.createNight).toHaveBeenCalled())
+      expect(api.createNight).toHaveBeenCalledWith(credentials, THURSDAY, {
+        id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        // Lisbon is an hour ahead of UTC in July.
+        startsAt: '2099-07-08T18:00:00.000Z',
+        timeZone: 'Europe/Lisbon',
+        location: 'The Dice Box',
+      })
+    })
+
+    it('judges whether the start has passed in the chosen zone', async () => {
+      await openForm(fakeApi())
+      type('Date', '2020-01-08')
+      expect(screen.getByText('Choose a time that is still to come.')).toBeTruthy()
+    })
+
+    it('asks for it again on Find a date, and reads each date in the zone chosen', async () => {
+      const api = fakeApi()
+      await openForm(api)
+      type('Group', THURSDAY)
+      fireEvent.click(screen.getByRole('radio', { name: 'Find a date' }))
+      expect(select('Time zone').value).toBe('America/New_York')
+      type('Time zone', 'Europe/Lisbon')
+      for (const day of ['08', '09']) {
+        fireEvent.click(button('Add date'))
+        type('Date', `2099-07-${day}`)
+        typeStart('19:00')
+        fireEvent.click(button('Add'))
+      }
+      expect(screen.getByText('Wed 8 Jul · 19:00')).toBeTruthy()
+      fireEvent.click(button('Create'))
+      await waitFor(() => expect(api.createNight).toHaveBeenCalled())
+      const body = api.createNight.mock.calls[0]![2]
+      expect(body).toMatchObject({ timeZone: 'Europe/Lisbon' })
+      expect('dateOptions' in body && body.dateOptions.map(({ startsAt }) => startsAt)).toEqual([
+        '2099-07-08T18:00:00.000Z',
+        '2099-07-09T18:00:00.000Z',
+      ])
+    })
+
+    it('keeps the local time of the dates already added when the zone is changed', async () => {
+      const api = fakeApi()
+      await openForm(api)
+      type('Group', THURSDAY)
+      fireEvent.click(screen.getByRole('radio', { name: 'Find a date' }))
+      for (const day of ['08', '09']) {
+        fireEvent.click(button('Add date'))
+        type('Date', `2099-07-${day}`)
+        typeStart('19:00')
+        fireEvent.click(button('Add'))
+      }
+      type('Time zone', 'Europe/Lisbon')
+      expect(screen.getByText('Wed 8 Jul · 19:00')).toBeTruthy()
+      fireEvent.click(button('Create'))
+      await waitFor(() => expect(api.createNight).toHaveBeenCalled())
+      const body = api.createNight.mock.calls[0]![2]
+      expect('dateOptions' in body && body.dateOptions.map(({ startsAt }) => startsAt)).toEqual([
+        '2099-07-08T18:00:00.000Z',
+        '2099-07-09T18:00:00.000Z',
+      ])
+    })
+  })
+
+  describe('Edit night', () => {
+    // 19:00 on Fri 8 Jan 2100 in London, shown in the form as 19:00 whatever the phone's zone.
+    const evening = { startsAt: '2100-01-08T19:00:00.000Z', timeZone: 'Europe/London' }
+    async function openEdit(api: FakeApi) {
+      api.getNight.mockResolvedValue(seen({ canEdit: true, ...evening }))
+      render(<Nights player={me} api={api} openNightId={NIGHT} />)
+      await screen.findByText(/19:00/)
+      fireEvent.click(button('Edit night'))
+    }
+
+    it('shows the date and time as they are in the night’s zone, and the zone', async () => {
+      await openEdit(fakeApi())
+      expect(select('Time zone').value).toBe('Europe/London')
+      expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2100-01-08')
+      expect(select('Start hour').value).toBe('19')
+      expect(select('Start minute').value).toBe('00')
+      expect(button('Save').disabled).toBe(true)
+    })
+
+    it('keeps the date and time entered when the zone changes, so they now mean that zone', async () => {
+      const api = fakeApi()
+      await openEdit(api)
+      type('Time zone', 'Asia/Tokyo')
+      expect(select('Start hour').value).toBe('19')
+      expect(button('Save').disabled).toBe(false)
+      fireEvent.click(button('Save'))
+      await waitFor(() => expect(api.editNight).toHaveBeenCalled())
+      expect(api.editNight).toHaveBeenCalledWith(credentials, NIGHT, {
+        // 19:00 in Tokyo, nine hours ahead of UTC.
+        startsAt: '2100-01-08T10:00:00.000Z',
+        timeZone: 'Asia/Tokyo',
+        location: 'The Dice Box',
+      })
+    })
+
+    it('sends no zone when it is not changed', async () => {
+      const api = fakeApi()
+      await openEdit(api)
+      type('Location', "Jim's")
+      fireEvent.click(button('Save'))
+      await waitFor(() => expect(api.editNight).toHaveBeenCalled())
+      expect(api.editNight).toHaveBeenCalledWith(credentials, NIGHT, { startsAt: evening.startsAt, location: "Jim's" })
+    })
   })
 })

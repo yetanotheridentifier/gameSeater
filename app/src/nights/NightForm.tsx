@@ -3,13 +3,15 @@ import {
   DATE_POLL_LIMITS,
   locationSchema,
   nightTime,
+  zonedInputs,
+  zonedStart,
   type CreateNightBody,
   type GroupSummary,
   type NightDetail,
 } from '@gameseater/core'
 import { useId, useState, type ReactNode } from 'react'
 import { FormSheet } from '../dialogs.tsx'
-import { Calendar, CircleMinus, CirclePlus, Clock, Pin, Users, Warning } from '../icons.tsx'
+import { Calendar, CircleMinus, CirclePlus, Clock, Globe, Pin, Users, Warning } from '../icons.tsx'
 import type { StoredPlayer } from '../player.ts'
 import { textField, toast } from '../ui.ts'
 import { CheckRow } from './DatePoll.tsx'
@@ -37,18 +39,34 @@ type Props = {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
-/** A moment as the date and time inputs hold it, in the device's own zone. */
-function toInputs(moment: Date): { date: string; time: string } {
-  return {
-    date: `${moment.getFullYear()}-${pad(moment.getMonth() + 1)}-${pad(moment.getDate())}`,
-    time: `${pad(moment.getHours())}:${pad(moment.getMinutes())}`,
+/** The device's own zone: a new night's zone until the organiser chooses another. */
+const phoneZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+
+/**
+ * The zones to choose from: the ones the browser lists, plus UTC and `current`, which a browser may leave
+ * out of its list although its own clock is set to it.
+ */
+function zoneChoices(current: string): string[] {
+  let listed: string[] = []
+  try {
+    listed = Intl.supportedValuesOf('timeZone')
+  } catch {
+    // An older browser: it still has its own zone and UTC.
   }
+  return [...new Set([...listed, 'UTC', current])].sort()
 }
 
-/** Tomorrow at 19:00: a start that is always still to come. */
-function defaultStart(): Date {
+/** The day after a date, as `YYYY-MM-DD`. */
+function nextDay(date: string): string {
+  const [year = 0, month = 1, day = 1] = date.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10)
+}
+
+/** Tomorrow at 19:00 on the device's calendar, as the inputs hold it: a start that is always still to come. */
+function defaultInputs(): { date: string; time: string } {
   const now = new Date()
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 19)
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  return { date: `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}`, time: '19:00' }
 }
 
 /** One date option the form holds: the ID it keeps if it stays (FR-DP-5) and when the night would start. */
@@ -74,7 +92,12 @@ export default function NightForm({
   const [now, setNow] = useState(() => Date.now())
   const [id]= useState(() => night?.id ?? crypto.randomUUID())
   const [groupId, setGroupId] = useState(night?.groupId ?? groups?.[0]?.id ?? '')
-  const [initial] = useState(() => toInputs(night?.startsAt ? new Date(night.startsAt) : defaultStart()))
+  // The zone every time of the form is read in: the night's, or the phone's until another is chosen.
+  const [initialZone] = useState(() => night?.timeZone ?? phoneZone())
+  const [zone, setZone] = useState(initialZone)
+  const [initial] = useState(() =>
+    night?.startsAt ? zonedInputs(night.startsAt, initialZone) : defaultInputs(),
+  )
   const [date, setDate] = useState(initial.date)
   const [time, setTime] = useState(initial.time)
   const [location, setLocation] = useState(night?.location ?? '')
@@ -88,12 +111,12 @@ export default function NightForm({
   const locationId = useId()
   const hintId = useId()
 
-  const unmoved = date === initial.date && time === initial.time
-  const start = night?.startsAt && unmoved ? new Date(night.startsAt) : new Date(`${date}T${time}`)
-  const valid = !Number.isNaN(start.getTime())
-  const startsAt = valid ? start.toISOString() : ''
+  const unmoved = date === initial.date && time === initial.time && zone === initialZone
+  // The date and time mean a moment in the zone chosen; an unchanged start is kept exactly as it was.
+  const startsAt = night?.startsAt && unmoved ? night.startsAt : (zonedStart(date, time, zone) ?? '')
+  const valid = startsAt !== ''
   // A night that has started can keep its start, so its place can still be corrected.
-  const passed = valid && start.getTime() <= now && !(night && unmoved)
+  const passed = valid && Date.parse(startsAt) <= now && !(night && unmoved)
   const parsedLocation = locationSchema.safeParse(location)
   const datesChanged = dates.length !== initialDates.length || dates.some(({ id }, i) => id !== initialDates[i]?.id)
   const placeChanged = parsedLocation.success && parsedLocation.data !== night?.location
@@ -103,13 +126,26 @@ export default function NightForm({
   const placeOk = finding ? location.trim() === '' || parsedLocation.success : parsedLocation.success
   const datesOk = !finding || (dates.length >= DATE_POLL_LIMITS.optionsMin && dates.length <= DATE_POLL_LIMITS.optionsMax)
   const canSubmit = (finding || (valid && !passed)) && placeOk && datesOk && changed && !!groupId && !saving
-  const shown = valid ? nightTime(startsAt) : null
+  const shown = valid ? nightTime(startsAt, zone) : null
+  // The dates of a poll that is made already are moments, so its zone is not changed; a new one's are
+  // entered here, in the zone chosen.
+  const zoneFixed = finding && night !== undefined
+
+  /** Changes the zone. Dates already added keep the date and time they were entered at, which now mean this zone. */
+  function changeZone(next: string) {
+    setDates(dates.map(({ id, startsAt: start }) => {
+      const { date: day, time: clock } = zonedInputs(start, zone)
+      return { id, startsAt: zonedStart(day, clock, next) ?? start }
+    }))
+    setZone(next)
+    setNow(Date.now())
+  }
 
   async function submit() {
     if (!placeOk) return
     setSaving(true)
     setFailed(false)
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    const timeZone = zone
     try {
       if (finding) {
         const dateOptions = [...dates].sort((a, b) => a.startsAt.localeCompare(b.startsAt))
@@ -177,7 +213,10 @@ export default function NightForm({
         )}
         {finding ? (
           <>
-            <DateList dates={dates} onChange={setDates} />
+            <div className="shrink-0 overflow-hidden rounded-md bg-surface">
+              <ZoneRow zone={zone} fixed={zoneFixed} onChange={changeZone} />
+            </div>
+            <DateList dates={dates} zone={zone} onChange={setDates} />
             <div className="shrink-0 rounded-md bg-surface px-4 py-1">
               <CheckRow
                 label="I can host"
@@ -210,6 +249,7 @@ export default function NightForm({
               setNow(Date.now())
             }}
           />
+          <ZoneRow zone={zone} fixed={false} onChange={changeZone} />
         </div>
         )}
         {passed && !finding && (
@@ -301,6 +341,28 @@ function PickerRow({
   )
 }
 
+/**
+ * The time zone every time of the night is read and shown in (NFR-12): the phone's to begin with, and the
+ * organiser's to change when they are away from home. Read-only for a poll that is made already, whose dates
+ * are fixed moments.
+ */
+function ZoneRow({ zone, fixed, onChange }: { zone: string; fixed: boolean; onChange: (zone: string) => void }) {
+  const choices = zoneChoices(zone)
+  return (
+    <PickerRow icon={<Globe size={20} />} label="Time zone" value={zone.replaceAll('_', ' ')}>
+      {!fixed && (
+        <select aria-label="Time zone" value={zone} className={picker} onChange={event => onChange(event.target.value)}>
+          {choices.map(choice => (
+            <option key={choice} value={choice}>
+              {choice.replaceAll('_', ' ')}
+            </option>
+          ))}
+        </select>
+      )}
+    </PickerRow>
+  )
+}
+
 const HOURS = Array.from({ length: 24 }, (_, i) => pad(i))
 const MINUTES = Array.from({ length: 12 }, (_, i) => pad(i * 5))
 
@@ -365,15 +427,23 @@ function TimeRow({ value, onChange }: { value: string; onChange: (time: string) 
  * added at a time with the phone's own pickers. An option is never edited in place, so an answer never
  * moves to a different time.
  */
-function DateList({ dates, onChange }: { dates: DateChoice[]; onChange: (dates: DateChoice[]) => void }) {
+function DateList({
+  dates,
+  zone,
+  onChange,
+}: {
+  dates: DateChoice[]
+  /** The night's zone: each date is entered and shown on the clock there. */
+  zone: string
+  onChange: (dates: DateChoice[]) => void
+}) {
   const [adding, setAdding] = useState<{ date: string; time: string; now: number } | null>(null)
   const sorted = [...dates].sort((a, b) => a.startsAt.localeCompare(b.startsAt))
-  const draft = adding ? new Date(`${adding.date}T${adding.time}`) : null
-  const valid = draft !== null && !Number.isNaN(draft.getTime())
-  const startsAt = valid ? draft.toISOString() : ''
-  const passed = valid && draft.getTime() <= adding!.now
+  const startsAt = adding ? (zonedStart(adding.date, adding.time, zone) ?? '') : ''
+  const valid = startsAt !== ''
+  const passed = valid && Date.parse(startsAt) <= adding!.now
   const repeated = valid && dates.some(date => date.startsAt === startsAt)
-  const shown = valid ? nightTime(startsAt) : null
+  const shown = valid ? nightTime(startsAt, zone) : null
 
   return (
     <div className="flex shrink-0 flex-col">
@@ -384,10 +454,10 @@ function DateList({ dates, onChange }: { dates: DateChoice[]; onChange: (dates: 
             <span aria-hidden="true" className="text-ink-muted">
               <Calendar size={20} />
             </span>
-            <span className="min-w-0 flex-1 text-body">{optionText(start)}</span>
+            <span className="min-w-0 flex-1 text-body">{optionText(start, zone)}</span>
             <button
               type="button"
-              aria-label={`Remove ${optionLabel(start)}`}
+              aria-label={`Remove ${optionLabel(start, zone)}`}
               className="flex size-touch-min items-center justify-center text-ink-muted focus-visible:outline-2 focus-visible:outline-focus"
               onClick={() => onChange(dates.filter(date => date.id !== id))}
             >
@@ -431,7 +501,7 @@ function DateList({ dates, onChange }: { dates: DateChoice[]; onChange: (dates: 
             <button
               type="button"
               className="flex min-h-13 w-full items-center gap-3 px-4 py-2 text-left text-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-              onClick={() => setAdding({ ...defaultAdding(dates), now: Date.now() })}
+              onClick={() => setAdding({ ...defaultAdding(dates, zone), now: Date.now() })}
             >
               <CirclePlus />
               <span className="flex-1 text-body">Add date</span>
@@ -458,9 +528,8 @@ function DateList({ dates, onChange }: { dates: DateChoice[]; onChange: (dates: 
 const addAction =
   'flex min-h-touch-min flex-1 items-center justify-center border-t border-separator text-body text-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:opacity-50'
 
-/** The inputs of a date about to be added: the day after the latest date in the list, or tomorrow, at 19:00. */
-function defaultAdding(dates: DateChoice[]): { date: string; time: string } {
+/** The inputs of a date about to be added: the day after the latest date in the list, in the zone, or tomorrow, at 19:00. */
+function defaultAdding(dates: DateChoice[], zone: string): { date: string; time: string } {
   const latest = dates.reduce((a, { startsAt }) => (startsAt > a ? startsAt : a), '')
-  const after = latest ? new Date(latest) : defaultStart()
-  return toInputs(latest ? new Date(after.getFullYear(), after.getMonth(), after.getDate() + 1, 19) : after)
+  return latest ? { date: nextDay(zonedInputs(latest, zone).date), time: '19:00' } : defaultInputs()
 }

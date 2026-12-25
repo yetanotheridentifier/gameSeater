@@ -206,7 +206,7 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
     editNight: async (
       credentials: Credentials,
       nightId: string,
-      edit: { startsAt: string; location: string } | { location: string } | { hosting: boolean },
+      edit: { startsAt: string; timeZone?: string; location: string } | { location: string } | { hosting: boolean },
     ) => parsed(await send('PATCH', nightPath(nightId), credentials, edit), nightDetailSchema),
     /**
      * The date options a night finding a date is to have, whole (FR-DP-5): an option kept keeps its ID,

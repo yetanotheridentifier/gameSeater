@@ -26,7 +26,8 @@ type NamedPlayer = { displayName: string | null; maybe: boolean; teaching?: bool
 /**
  * `notSeated` is everyone coming with no seat at these tables, in the order `unseatedPlayers` puts them;
  * their line is left out when there are none. `updated` puts "Updated plan" first, for a plan that replaces one members already had; the whole plan
- * follows, not only what changed. `timeZone` is the viewer's, left out to use this device's.
+ * follows, not only what changed. `timeZone` is the night's, so the text reads the same for whoever shares
+ * it; left out, it uses this device's.
  */
 export function planExportText(
   { groupName, startsAt, location, link }: PlanExportNight,

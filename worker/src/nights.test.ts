@@ -94,6 +94,7 @@ describe('POST /groups/:groupId/nights', () => {
       status: 'open',
       dateOptionCount: 0,
       myAttendance: null,
+      timeZone: 'Europe/London',
       attendees: [],
       declined: 0,
       suggestions: [],
@@ -109,6 +110,25 @@ describe('POST /groups/:groupId/nights', () => {
     } satisfies NightDetail)
     const row = await (await db()).prepare('SELECT * FROM nights WHERE id = ?').bind(body.id).first()
     expect(row).toMatchObject({ organiser_id: sam.id, tz: 'Europe/London', group_id: group.groupId })
+  })
+
+  it('refuses a time zone that is not a known IANA zone, and stores one that is', async () => {
+    for (const timeZone of ['Mars/Olympus_Mons', 'Europe London', '']) {
+      const body = night({ timeZone })
+      expect((await create(sam, body)).status).toBe(400)
+      expect(await (await db()).prepare('SELECT 1 FROM nights WHERE id = ?').bind(body.id).first()).toBeNull()
+    }
+    const lisbon = night({ timeZone: 'Europe/Lisbon' })
+    expect((await create(sam, lisbon)).status).toBe(201)
+    const row = await (await db()).prepare('SELECT tz FROM nights WHERE id = ?').bind(lisbon.id).first()
+    expect(row?.tz).toBe('Europe/Lisbon')
+  })
+
+  it('sends the night’s time zone in the list and on the night, for a night with a date', async () => {
+    const body = night({ timeZone: 'Asia/Tokyo' })
+    await create(sam, body)
+    expect((await list(sam)).find(({ id }) => id === body.id)).toMatchObject({ timeZone: 'Asia/Tokyo' })
+    expect(await (await get(sam, `/nights/${body.id}`)).json()).toMatchObject({ timeZone: 'Asia/Tokyo' })
   })
 
   it('answers a retry of the same night with 200 and makes no second one', async () => {
@@ -187,8 +207,8 @@ describe('GET /nights', () => {
   })
 
   it('still lists every night when one was made in a zone the server does not know', async () => {
-    const id = crypto.randomUUID()
-    expect((await create(sam, night({ id, timeZone: 'Mars/Olympus_Mons', startsAt: fromNow(48) }))).status).toBe(201)
+    // A zone this server does not know cannot be made any more, but one saved earlier may be there.
+    const id = await insertNight(fromNow(48), { timeZone: 'Mars/Olympus_Mons' })
     // Started just now, so only its zone can say which list it is in.
     const started = await insertNight(fromNow(-0.001), { timeZone: 'Mars/Olympus_Mons' })
     const both = [...(await list(sam)), ...(await list(sam, '?to=now'))].map(night => night.id)
@@ -250,6 +270,18 @@ describe('PATCH /nights/:nightId', () => {
     const row = await (await db()).prepare('SELECT tz, created_at, updated_at FROM nights WHERE id = ?').bind(id).first()
     expect(row?.tz).toBe('Europe/London')
     expect(String(row?.updated_at) > String(row?.created_at)).toBe(true)
+  })
+
+  it('moves the night to another time zone with the start it means there, and refuses an unknown zone', async () => {
+    const id = await createNight(worker.fetch, sam, group.groupId)
+    const startsAt = fromNow(100)
+    const bad = await patch(sam, id, { startsAt, timeZone: 'Mars/Olympus_Mons', location: 'Home' })
+    expect(bad.status).toBe(400)
+    const response = await patch(sam, id, { startsAt, timeZone: 'Pacific/Auckland', location: 'Home' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ id, startsAt, timeZone: 'Pacific/Auckland' })
+    const row = await (await db()).prepare('SELECT tz FROM nights WHERE id = ?').bind(id).first()
+    expect(row?.tz).toBe('Pacific/Auckland')
   })
 
   it('cancels the night for everyone without deleting it, and cancelling again changes nothing', async () => {

@@ -67,8 +67,8 @@ const summary = (row: SummaryRow): NightSummary => ({
   status: row.status,
   dateOptionCount: row.option_count,
   myAttendance: row.my_attendance,
-  // Only a poll shows its dates in the night's zone.
-  ...(row.starts_at_utc === null ? { timeZone: row.tz } : {}),
+  // Every time of the night is written in its zone (NFR-12).
+  timeZone: row.tz,
 })
 
 /**
@@ -409,10 +409,12 @@ nights.patch('/nights/:nightId', requirePlayer, requireNight, async c => {
   if (night.status === 'finding_date') return c.json({ error: 'finding-date' }, 409)
   // An unchanged start may have passed: the place can still be corrected during the night.
   if (change.startsAt !== night.startsAt && change.startsAt <= at) return c.json({ error: 'starts-in-past' }, 400)
+  // The zone stays as it was unless the edit names one.
   const updated = await c.env.DB.prepare(
-    "UPDATE nights SET starts_at_utc = ?, location = ?, updated_at = ? WHERE id = ? AND status IN ('open', 'locked')",
+    `UPDATE nights SET starts_at_utc = ?, tz = COALESCE(?, tz), location = ?, updated_at = ?
+     WHERE id = ? AND status IN ('open', 'locked')`,
   )
-    .bind(change.startsAt, change.location, at, night.id)
+    .bind(change.startsAt, change.timeZone ?? null, change.location, at, night.id)
     .run()
   if (updated.meta.changes !== 1) return c.json({ error: 'cancelled' }, 409)
   return answerNight(c, night.id)

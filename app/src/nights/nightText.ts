@@ -6,15 +6,22 @@ import {
   type NightSummary,
   type NightTime,
   type Suggestion,
+  zoneNote,
 } from '@gameseater/core'
 
 /**
- * When a night is, as `nightTime` writes it. A night still finding a date has no start (FR-DP-8), so it
- * reads "Find a date" with no day or time.
+ * When a night is, as `nightTime` writes it, in the night's own time zone (NFR-12), and `zone`: where that
+ * is ("Lisbon time"), empty when the viewer is there too. A night still finding a date has no start
+ * (FR-DP-8), so it reads "Find a date" with no day or time.
  */
-export function nightWhen({ startsAt }: Pick<NightSummary, 'startsAt'>): NightTime {
-  return startsAt === null ? { weekday: '', day: '', month: '', time: '', date: 'Find a date' } : nightTime(startsAt)
+export function nightWhen({ startsAt, timeZone }: Pick<NightSummary, 'startsAt' | 'timeZone'>): NightTime & { zone: string } {
+  return startsAt === null
+    ? { weekday: '', day: '', month: '', time: '', date: 'Find a date', zone: '' }
+    : { ...nightTime(startsAt, timeZone), zone: zoneNote(timeZone) }
 }
+
+/** A time with the zone beside it when the viewer is elsewhere: "19:00 Lisbon time". */
+export const timeIn = ({ time, zone }: { time: string; zone: string }): string => (zone ? `${time} ${zone}` : time)
 
 /** How many a game takes: "3–4 players", or "2 players" when min and max are the same. */
 export function playersText(game: Suggestion): string {
