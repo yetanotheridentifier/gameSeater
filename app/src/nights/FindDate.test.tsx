@@ -732,11 +732,40 @@ describe("Poll dates use the night's time zone (viewed from another zone)", () =
     expect(screen.queryByText(/^Times are in/)).toBeNull()
   })
 
-  it('shows the zone of a poll that is made already, without a way to change it', async () => {
-    await openNight(fakeApi(londonPoll()), 2)
+  it('lets the organiser change the zone of a poll that is made already, sending only the zone', async () => {
+    const api = fakeApi(londonPoll())
+    await openNight(api, 2)
     press('Edit night')
-    expect(screen.getByText('Europe/London')).toBeTruthy()
-    expect(screen.queryByLabelText('Time zone')).toBeNull()
+    expect((screen.getByLabelText('Time zone') as HTMLSelectElement).value).toBe('Europe/London')
+    expect(button('Save').disabled).toBe(true)
+    type('Time zone', 'America/New_York')
+    // The dates keep the time they were entered at, now in New York.
+    expect(within(screen.getByRole('dialog', { name: 'Edit night' })).getByText('Mon 13 Jul · 00:30')).toBeTruthy()
+    expect(button('Save').disabled).toBe(false)
+    press('Save')
+    await waitFor(() => expect(api.editNight).toHaveBeenCalledWith(credentials, NIGHT, { timeZone: 'America/New_York' }))
+    expect(api.replaceDateOptions).not.toHaveBeenCalled()
+  })
+
+  it('moves the zone first when dates change too, then sends the list the new zone gives', async () => {
+    const api = fakeApi(londonPoll())
+    await openNight(api, 2)
+    press('Edit night')
+    type('Time zone', 'America/New_York')
+    press('Remove Mon 13 Jul, 00:30')
+    // Only one date is left: add one back, entered in New York.
+    press('Add date')
+    type('Date', '2099-07-20')
+    typeStart('19:00')
+    press('Add')
+    press('Save')
+    await waitFor(() => expect(api.replaceDateOptions).toHaveBeenCalled())
+    expect(api.editNight.mock.calls[0]![2]).toEqual({ timeZone: 'America/New_York' })
+    expect(api.editNight.mock.invocationCallOrder[0]!).toBeLessThan(api.replaceDateOptions.mock.invocationCallOrder[0]!)
+    expect(api.replaceDateOptions).toHaveBeenCalledWith(credentials, NIGHT, [
+      { id: OPT2, startsAt: '2099-07-14T23:00:00.000Z' },
+      { id: expect.stringMatching(/^[0-9a-f-]{36}$/), startsAt: '2099-07-20T23:00:00.000Z' },
+    ])
   })
 
   it('shows Your dates in the night\'s zone', async () => {

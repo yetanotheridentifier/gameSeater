@@ -102,8 +102,14 @@ its location is optional, and it has 2 to 8 date options, each a start no other 
 in the future when added. `dateOptionsSchema` in `packages/core/src/nights.ts` holds the count and the
 repeats; the Worker holds the future. The organiser and group admins replace the options whole
 (`PUT /nights/:nightId/date-options`): an option kept keeps its start and its answers, one left out goes
-with its answers, and an option's start can never change, so no answer moves to another time. They can
-also set the location (`PATCH` with `{ "location" }`), and cancel the night as any other.
+with its answers, and an option's start is never edited, so no answer moves to another time. The one
+exception is moving the night to another time zone (`PATCH` with `{ "timeZone" }`): each option keeps its
+entered date and start time, read on the clock of the new zone (`zonedInputs` and `zonedStart`), so its
+moment changes while its ID, answers, Best for me and host ticks stay. It is refused (409) if an option
+would then be in the past (`options-in-past`) or two would share a start (`options-collide`). It runs as one
+D1 batch guarded on the night still finding a date, in the zone read, with the options read; the options go
+through a placeholder start first because the table holds each start once. They can also set the location
+(`PATCH` with `{ "location" }`), and cancel the night as any other.
 
 Each member answers each option Yes, Maybe or No, and may mark one, answered Yes or Maybe, Best for me
 (`saveDateAnswersBodySchema` in `packages/core/src/datePolls.ts`). Answers are saved whole, in one
@@ -485,7 +491,7 @@ keeps working with a newer Worker that has added a field.
 | `GET /groups/:groupId/locations?q=` | Members | | 200 with up to 10 locations as strings; 400 `invalid-query` |
 | `GET /groups/:groupId/games?q=` | Members | | 200 with up to 10 game names as strings; 400 `invalid-query` |
 | `GET /nights/:nightId` | Members of its group | | 200 with the night |
-| `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }` (with an optional `"timeZone"`, to move the night to that zone), `{ "location" }`, `{ "cancel": true }`, `{ "locked" }` (`true` or `false`), or `{ "hosting" }` (`true` or `false`; `false` clears every host tick) | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night, `finding-date` when giving a start to a night finding a date, `night-closed` when locking or unlocking a night finding a date, cancelled or past, `not-finding-date` for `hosting` on a night with a date or cancelled |
+| `PATCH /nights/:nightId` | The organiser and group admins | `{ "startsAt", "location" }` (with an optional `"timeZone"`, to move the night to that zone), `{ "location" }`, `{ "timeZone" }` (alone, on a night finding a date: moves every option to the same date and time in that zone), `{ "cancel": true }`, `{ "locked" }` (`true` or `false`), or `{ "hosting" }` (`true` or `false`; `false` clears every host tick) | 200 with the night; 400 `starts-in-past`; 403 for another member; 409 `cancelled` when editing a cancelled night, `finding-date` when giving a start to a night finding a date, `night-closed` when locking or unlocking a night finding a date, cancelled or past, `not-finding-date` for `hosting` or `timeZone` alone on a night with a date or cancelled, `options-in-past` or `options-collide` when `timeZone` alone would leave an option in the past or two with one start |
 | `PUT /nights/:nightId/date-options` | The organiser and group admins | `{ "options": [{ "id", "startsAt" }] }`, 2 to 8 | 200 with the night; 400 `option-changed` (a kept option with another start) or `starts-in-past` (a new one); 403 for another member; 409 `not-finding-date` or `id-taken` |
 | `PUT /nights/:nightId/my-date-answers` | Members of its group | `{ "answers": [{ "optionId", "answer", "canHost" }], "best" }` (`best` an option answered Yes or Maybe, or `null`; `canHost` optional, and refused beside a No) | 200 with the night; 409 `not-finding-date`, `option-gone`, `night-changed`, `hosting-off` (a `canHost` while the poll has I can host off) or `night-closed` (every option has started); nothing is saved on any refusal |
 | `POST /nights/:nightId/pick-date` | The organiser and group admins | `{ "optionId" }`, and `"location"` when the night has none | 200 with the night, now open; 400 `starts-in-past` or `location-needed`; 403 for another member; 409 `not-finding-date`, `option-gone` or `night-changed` |

@@ -215,6 +215,16 @@ export const matrix: readonly MatrixRow[] = [
     request: () => ({ body: { cancel: true } }),
   },
   {
+    // The organiser and group admins move a night finding a date to another time zone (FR-DP-5).
+    method: 'PATCH',
+    path: '/nights/:nightId',
+    variant: 'move the time zone of a night finding a date',
+    access: 'members',
+    expect: { ...everyone(200), anonymous: 401, nonMember: 404, member: 403, removedMember: 404 },
+    before: findADate,
+    request: () => ({ body: { timeZone: 'America/New_York' } }),
+  },
+  {
     // The night's organiser and group admins change its options (FR-DP-5).
     method: 'PUT',
     path: '/nights/:nightId/date-options',

@@ -154,6 +154,11 @@ export default function NightDetail({ player, nightId, api, onBack }: Props) {
       })
     }
     let now = night!
+    // The zone goes first: the dates kept are then at the starts the form shows, in the new zone.
+    if (night!.timeZone !== undefined && edit.timeZone !== night!.timeZone) {
+      now = await api.editNight(credentials, now.id, { timeZone: edit.timeZone })
+      setNight(now)
+    }
     const ids = edit.dateOptions.map(option => option.id).join()
     if (ids !== now.dateOptions.map(option => option.id).join()) {
       now = await api.replaceDateOptions(credentials, now.id, edit.dateOptions)
