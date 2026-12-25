@@ -19,6 +19,8 @@ import {
   purgeCutoff,
   typeAheadQuerySchema,
   updateNightBodySchema,
+  zonedInputs,
+  zonedStart,
   type CreateNightBody,
   type NightDetail,
   type NightSummary,
@@ -397,6 +399,7 @@ nights.patch('/nights/:nightId', requirePlayer, requireNight, async c => {
   }
   if ('locked' in change) return setLocked(c, change.locked, at)
   if ('hosting' in change) return setHosting(c, change.hosting, at)
+  if ('timeZone' in change && !('startsAt' in change)) return moveZone(c, change.timeZone, at)
   if (!('startsAt' in change)) {
     const placed = await c.env.DB.prepare(
       "UPDATE nights SET location = ?, updated_at = ? WHERE id = ? AND status <> 'cancelled'",
@@ -419,6 +422,66 @@ nights.patch('/nights/:nightId', requirePlayer, requireNight, async c => {
   if (updated.meta.changes !== 1) return c.json({ error: 'cancelled' }, 409)
   return answerNight(c, night.id)
 })
+
+/**
+ * Moves a night finding a date to another time zone (FR-DP-5). Each option keeps the date and start time
+ * it was entered at, read now on the clock of the new zone, so its moment changes; its ID, answers, Best
+ * for me and I can host ticks stay with it. Refused if an option would then be in the past or two would
+ * share a start. One transaction guarded on the zone and the options being as they were read, so a
+ * concurrent move, edit or pick makes it do nothing. The options pass through a placeholder start first,
+ * because the table holds each start once and a shifted option may land on another's old one.
+ */
+async function moveZone(c: Context<NightsEnv>, timeZone: string, at: string) {
+  const { night } = c.var
+  if (night.status !== 'finding_date') return c.json({ error: 'not-finding-date' }, 409)
+  const from = night.timeZone ?? 'UTC'
+  if (timeZone === from) return answerNight(c, night.id)
+  const moved = night.dateOptions.map(({ id, startsAt }) => {
+    const { date, time } = zonedInputs(startsAt, from)
+    return { id, from: startsAt, to: zonedStart(date, time, timeZone) ?? startsAt }
+  })
+  if (moved.some(({ to }) => to <= at)) return c.json({ error: 'options-in-past' }, 409)
+  if (new Set(moved.map(({ to }) => to)).size !== moved.length) return c.json({ error: 'options-collide' }, 409)
+
+  const db = c.env.DB
+  const options = JSON.stringify(moved)
+  // ?1 the night, ?2 the moves as JSON, ?3 the zone it is in, ?4 the zone it goes to, ?5 now. True while
+  // the night is finding a date in zone ?3 with exactly the options read, at the starts read.
+  const asRead = `EXISTS (SELECT 1 FROM nights WHERE id = ?1 AND status = 'finding_date' AND tz = ?3)
+    AND (SELECT COUNT(*) FROM date_options WHERE night_id = ?1) = json_array_length(?2)
+    AND (SELECT COUNT(*) FROM json_each(?2) j JOIN date_options o ON o.id = json_extract(j.value, '$.id')
+      WHERE o.night_id = ?1 AND o.starts_at_utc = json_extract(j.value, '$.from')) = json_array_length(?2)`
+  const [check] = await db.batch([
+    db.prepare(`SELECT ${asRead} AS ok`).bind(night.id, options, from),
+    db
+      .prepare(
+        `UPDATE date_options SET starts_at_utc = (
+           SELECT '0000-01-01T00:00:00.' || printf('%03d', CAST(j.key AS INTEGER)) || 'Z' FROM json_each(?2) j
+           WHERE json_extract(j.value, '$.id') = date_options.id)
+         WHERE night_id = ?1 AND ${asRead}`,
+      )
+      .bind(night.id, options, from),
+    db
+      .prepare(
+        `UPDATE date_options SET starts_at_utc = (
+           SELECT json_extract(j.value, '$.to') FROM json_each(?2) j
+           WHERE json_extract(j.value, '$.id') = date_options.id)
+         WHERE night_id = ?1 AND starts_at_utc LIKE '0000-%'
+           AND EXISTS (SELECT 1 FROM nights WHERE id = ?1 AND status = 'finding_date' AND tz = ?3)`,
+      )
+      .bind(night.id, options, from),
+    db
+      .prepare(
+        `UPDATE nights SET tz = ?4, updated_at = ?5 WHERE id = ?1 AND status = 'finding_date' AND tz = ?3
+           AND NOT EXISTS (SELECT 1 FROM date_options WHERE night_id = ?1 AND starts_at_utc LIKE '0000-%')
+           AND (SELECT COUNT(*) FROM json_each(?2) j JOIN date_options o ON o.id = json_extract(j.value, '$.id')
+             WHERE o.night_id = ?1 AND o.starts_at_utc = json_extract(j.value, '$.to')) = json_array_length(?2)`,
+      )
+      .bind(night.id, options, from, timeZone, at),
+  ])
+  const ok = (check?.results[0] as { ok: number } | undefined)?.ok === 1
+  return ok ? answerNight(c, night.id) : c.json({ error: 'night-changed' }, 409)
+}
 
 /**
  * Turns I can host on or off (FR-DP-10), only while the night is finding a date. Turning it off clears

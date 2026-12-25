@@ -189,6 +189,7 @@ current join code and an unused creation code of its own:
 | `PATCH /nights/:nightId` (unlock) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `PATCH /nights/:nightId` (cancel while finding a date) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `PATCH /nights/:nightId` (I can host while finding a date) | members | 401 | 404 | 403 | 200 | 200 | 404 |
+| `PATCH /nights/:nightId` (move the time zone of a night finding a date) | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `PUT /nights/:nightId/date-options` | members | 401 | 404 | 403 | 200 | 200 | 404 |
 | `PUT /nights/:nightId/my-date-answers` (answer) | members | 401 | 404 | 200 | 200 | 200 | 404 |
 | `PUT /nights/:nightId/my-date-answers` (I can host) | members | 401 | 404 | 200 | 200 | 200 | 404 |

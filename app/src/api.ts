@@ -201,12 +201,18 @@ export function createApi(baseUrl: string, fetcher: Fetcher = (url, init) => fet
       parsed(await send('POST', `${groupPath(groupId)}/nights`, credentials, night), nightDetailSchema),
     /**
      * A night finding a date takes only a location, or I can host on or off; a start is refused (409
-     * `finding-date`), and I can host on a night with a date too (409 `not-finding-date`).
+     * `finding-date`), and I can host on a night with a date too (409 `not-finding-date`). A time zone
+     * alone moves a night finding a date, keeping each date's time on the clock (409 `options-in-past` or
+     * `options-collide` when it cannot).
      */
     editNight: async (
       credentials: Credentials,
       nightId: string,
-      edit: { startsAt: string; timeZone?: string; location: string } | { location: string } | { hosting: boolean },
+      edit:
+        | { startsAt: string; timeZone?: string; location: string }
+        | { location: string }
+        | { hosting: boolean }
+        | { timeZone: string },
     ) => parsed(await send('PATCH', nightPath(nightId), credentials, edit), nightDetailSchema),
     /**
      * The date options a night finding a date is to have, whole (FR-DP-5): an option kept keeps its ID,

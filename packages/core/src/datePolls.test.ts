@@ -62,6 +62,11 @@ describe('updateNightBodySchema', () => {
   it('takes a location alone, for a night still finding a date', () => {
     expect(updateNightBodySchema.parse({ location: 'Home' })).toEqual({ location: 'Home' })
   })
+
+  it('takes a time zone alone, to move a night finding a date', () => {
+    expect(updateNightBodySchema.parse({ timeZone: 'America/New_York' })).toEqual({ timeZone: 'America/New_York' })
+    expect(updateNightBodySchema.safeParse({ timeZone: 'Not/AZone' }).success).toBe(false)
+  })
 })
 
 describe('replaceDateOptionsBodySchema', () => {

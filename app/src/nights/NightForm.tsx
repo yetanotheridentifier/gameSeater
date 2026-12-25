@@ -121,17 +121,19 @@ export default function NightForm({
   const datesChanged = dates.length !== initialDates.length || dates.some(({ id }, i) => id !== initialDates[i]?.id)
   const placeChanged = parsedLocation.success && parsedLocation.data !== night?.location
   const hostingChanged = hosting !== (night?.hosting === true)
-  const changed = !night || (finding ? datesChanged || placeChanged || hostingChanged : !unmoved || placeChanged)
+  const zoneChanged = zone !== initialZone
+  const changed =
+    !night || (finding ? datesChanged || placeChanged || hostingChanged || zoneChanged : !unmoved || placeChanged)
   // A date poll's place is optional, but if something is typed it has to be a place.
   const placeOk = finding ? location.trim() === '' || parsedLocation.success : parsedLocation.success
   const datesOk = !finding || (dates.length >= DATE_POLL_LIMITS.optionsMin && dates.length <= DATE_POLL_LIMITS.optionsMax)
   const canSubmit = (finding || (valid && !passed)) && placeOk && datesOk && changed && !!groupId && !saving
   const shown = valid ? nightTime(startsAt, zone) : null
-  // The dates of a poll that is made already are moments, so its zone is not changed; a new one's are
-  // entered here, in the zone chosen.
-  const zoneFixed = finding && night !== undefined
 
-  /** Changes the zone. Dates already added keep the date and time they were entered at, which now mean this zone. */
+  /**
+   * Changes the zone. Dates already added keep the date and time they were entered at, which now mean this
+   * zone: the same move the Worker makes when a poll that is made already is saved in another zone.
+   */
   function changeZone(next: string) {
     setDates(dates.map(({ id, startsAt: start }) => {
       const { date: day, time: clock } = zonedInputs(start, zone)
@@ -214,7 +216,7 @@ export default function NightForm({
         {finding ? (
           <>
             <div className="shrink-0 overflow-hidden rounded-md bg-surface">
-              <ZoneRow zone={zone} fixed={zoneFixed} onChange={changeZone} />
+              <ZoneRow zone={zone} onChange={changeZone} />
             </div>
             <DateList dates={dates} zone={zone} onChange={setDates} />
             <div className="shrink-0 rounded-md bg-surface px-4 py-1">
@@ -249,7 +251,7 @@ export default function NightForm({
               setNow(Date.now())
             }}
           />
-          <ZoneRow zone={zone} fixed={false} onChange={changeZone} />
+          <ZoneRow zone={zone} onChange={changeZone} />
         </div>
         )}
         {passed && !finding && (
@@ -343,22 +345,19 @@ function PickerRow({
 
 /**
  * The time zone every time of the night is read and shown in (NFR-12): the phone's to begin with, and the
- * organiser's to change when they are away from home. Read-only for a poll that is made already, whose dates
- * are fixed moments.
+ * organiser's to change when they are away from home.
  */
-function ZoneRow({ zone, fixed, onChange }: { zone: string; fixed: boolean; onChange: (zone: string) => void }) {
+function ZoneRow({ zone, onChange }: { zone: string; onChange: (zone: string) => void }) {
   const choices = zoneChoices(zone)
   return (
     <PickerRow icon={<Globe size={20} />} label="Time zone" value={zone.replaceAll('_', ' ')}>
-      {!fixed && (
-        <select aria-label="Time zone" value={zone} className={picker} onChange={event => onChange(event.target.value)}>
-          {choices.map(choice => (
-            <option key={choice} value={choice}>
-              {choice.replaceAll('_', ' ')}
-            </option>
-          ))}
-        </select>
-      )}
+      <select aria-label="Time zone" value={zone} className={picker} onChange={event => onChange(event.target.value)}>
+        {choices.map(choice => (
+          <option key={choice} value={choice}>
+            {choice.replaceAll('_', ' ')}
+          </option>
+        ))}
+      </select>
     </PickerRow>
   )
 }

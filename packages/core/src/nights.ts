@@ -100,11 +100,14 @@ export type CreateNightBody = z.infer<typeof createNightBodySchema>
 /**
  * `PATCH /nights/:nightId`, for the organiser and group admins: edit, cancel (FR-GN-4), lock or unlock
  * (FR-TP-1). An edit may move the night to another time zone, with the start it means there. A night
- * still finding a date has no start to edit, only its location, and whether it takes I can host (FR-DP-10).
+ * still finding a date has no start to edit, only its location, whether it takes I can host (FR-DP-10),
+ * and its time zone, which moves every date option to the same date and time on the clock of the new zone
+ * (FR-DP-5).
  */
 export const updateNightBodySchema = z.union([
   z.strictObject({ startsAt: startsAtSchema, timeZone: timeZoneSchema.optional(), location: locationSchema }),
   z.strictObject({ location: locationSchema }),
+  z.strictObject({ timeZone: timeZoneSchema }),
   z.strictObject({ hosting: z.boolean() }),
   z.strictObject({ cancel: z.literal(true) }),
   z.strictObject({ locked: z.boolean() }),

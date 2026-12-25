@@ -696,6 +696,96 @@ describe('I can host (FR-DP-10)', () => {
   })
 })
 
+describe("moving a night finding a date to another time zone (PATCH { timeZone })", () => {
+  /** A poll in London at these UTC times, which are the same on the London clock in winter. */
+  const winter = (...starts: string[]) => starts.map(startsAt => ({ id: crypto.randomUUID(), startsAt }))
+  const move = (player: Player, nightId: string, timeZone: string) => patch(player, nightId, { timeZone })
+
+  it('keeps each date and time as entered, read in the new zone, and keeps every answer and tick', async () => {
+    const options = winter('2099-01-08T19:00:00.000Z', '2099-01-09T19:30:00.000Z', '2099-01-10T14:00:00.000Z')
+    const { nightId } = await createPoll(options, { hosting: true })
+    const [first, second] = options as [Poll['options'][0], Poll['options'][0]]
+    const saved = await send(worker.fetch, 'PUT', `/nights/${nightId}/my-date-answers`, ann, {
+      answers: [
+        { optionId: first.id, answer: 'yes', canHost: true },
+        { optionId: second.id, answer: 'maybe' },
+      ],
+      best: second.id,
+    })
+    expect(saved.status).toBe(200)
+
+    const response = await move(group.admin, nightId, 'America/New_York')
+    expect(response.status).toBe(200)
+    const night = (await response.json()) as NightDetail
+    expect(night.timeZone).toBe('America/New_York')
+    // 19:00 in New York in January is 00:00 UTC the next day.
+    expect(night.dateOptions.map(({ id, startsAt }) => ({ id, startsAt }))).toEqual([
+      { id: first.id, startsAt: '2099-01-09T00:00:00.000Z' },
+      { id: second.id, startsAt: '2099-01-10T00:30:00.000Z' },
+      { id: options[2]!.id, startsAt: '2099-01-10T19:00:00.000Z' },
+    ])
+    const mine = await read(ann, nightId)
+    expect(mine.timeZone).toBe('America/New_York')
+    expect(mine.dateOptions.map(({ myAnswer, myBest, myHost }) => ({ myAnswer, myBest, myHost }))).toEqual([
+      { myAnswer: 'yes', myBest: false, myHost: true },
+      { myAnswer: 'maybe', myBest: true, myHost: false },
+      { myAnswer: null, myBest: false, myHost: false },
+    ])
+  })
+
+  it('moves dates that would pass through each other, such as one hour apart across a one hour change', async () => {
+    const options = winter('2099-01-08T18:00:00.000Z', '2099-01-08T19:00:00.000Z')
+    const { nightId } = await createPoll(options)
+    const response = await move(sam, nightId, 'Europe/Paris')
+    expect(response.status).toBe(200)
+    const night = (await response.json()) as NightDetail
+    expect(night.dateOptions.map(({ startsAt }) => startsAt)).toEqual([
+      '2099-01-08T17:00:00.000Z',
+      '2099-01-08T18:00:00.000Z',
+    ])
+  })
+
+  it('refuses, changing nothing, when a date would then be in the past', async () => {
+    const options = [option(3), option(72)]
+    const { nightId } = await createPoll(options)
+    const response = await move(sam, nightId, 'Asia/Tokyo')
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'options-in-past' })
+    const night = await read(sam, nightId)
+    expect(night.timeZone).toBe('Europe/London')
+    expect(night.dateOptions.map(({ startsAt }) => startsAt)).toEqual(options.map(({ startsAt }) => startsAt))
+  })
+
+  it('refuses, changing nothing, when two dates would then share a start', async () => {
+    // 02:30 does not exist in New York on 8 March 2099, so it reads as 03:30, the other date.
+    const options = winter('2099-03-08T02:30:00.000Z', '2099-03-08T03:30:00.000Z')
+    const { nightId } = await createPoll(options)
+    const response = await move(sam, nightId, 'America/New_York')
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'options-collide' })
+    expect((await read(sam, nightId)).timeZone).toBe('Europe/London')
+  })
+
+  it('leaves the poll as it is when the zone is the one it has', async () => {
+    const { nightId, options } = await createPoll()
+    const response = await move(sam, nightId, 'Europe/London')
+    expect(response.status).toBe(200)
+    expect(((await response.json()) as NightDetail).dateOptions.map(({ startsAt }) => startsAt)).toEqual(
+      options.map(({ startsAt }) => startsAt),
+    )
+  })
+
+  it('is for the organiser and admins, a poll only, and a zone the platform knows', async () => {
+    const { nightId, options } = await createPoll()
+    expect((await move(ann, nightId, 'Europe/Paris')).status).toBe(403)
+    expect((await move(sam, nightId, 'Not/AZone')).status).toBe(400)
+    await pick(sam, nightId, { optionId: options[0]!.id, location: 'Home' })
+    const late = await move(sam, nightId, 'Europe/Paris')
+    expect(late.status).toBe(409)
+    expect(await late.json()).toEqual({ error: 'not-finding-date' })
+  })
+})
+
 describe("the night's time zone on a night finding a date", () => {
   it('is sent in the list and on the night, for a night with a date too', async () => {
     const poll = await createPoll()
