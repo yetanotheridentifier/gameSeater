@@ -8,9 +8,9 @@
   },
   "dependencies": {
     "@gameseater/core": "*",
-    "hono": "^5.0.3"
+    "hono": "^5.0.4"
   },
   "devDependencies": {
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.176.2"
   }
 }
